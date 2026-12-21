@@ -1,0 +1,82 @@
+# MusicBee Milkdrop Visualiser 3.7
+
+A [MusicBee](https://getmusicbee.com/) plugin that adds two visualiser engines to MusicBee:
+
+- **MilkDrop 3**: your installed [MilkDrop3](https://github.com/milkdrop2077/MilkDrop3) runs inside MusicBee's tabs and windows, with a preset browser.
+- **Retro Visualizer**: built-in visualisers in the style of classic media players. 7 visualisers with 44 presets.
+
+Both can run in a MusicBee tab, a docked panel, a "Now Playing" window, or full screen across all your monitors.
+
+## Screenshots
+
+### MilkDrop 3 inside MusicBee
+
+| | |
+|---|---|
+| ![martin - blue haze (MilkDrop2077 remix)](docs/screenshots/milkdrop-blue-haze.jpg) | ![Altunenes - MilkDrop2077 - circuit network9](docs/screenshots/milkdrop-circuit-network.jpg) |
+| *martin – blue haze (MilkDrop2077 remix)* | *Altunenes – MilkDrop2077 – circuit network9* |
+| ![MilkDrop2077.023 Ultra Plasma 3b](docs/screenshots/milkdrop-ultra-plasma.jpg) | ![yufengjie - MilkDrop2077 - bumpy sphere](docs/screenshots/milkdrop-bumpy-sphere.jpg) |
+| *MilkDrop2077.023 Ultra Plasma 3b* | *yufengjie – MilkDrop2077 – bumpy sphere* |
+| ![MilkDrop2077 - Shader Spirale3b](docs/screenshots/milkdrop-shader-spirale.jpg) | ![XorDev - MilkDrop2077 - A Drop of Milk3](docs/screenshots/milkdrop-drop-of-milk.jpg) |
+| *MilkDrop2077 – Shader Spirale3b* | *XorDev – MilkDrop2077 – A Drop of Milk3* |
+
+The presets shown come with MilkDrop3 and were made by their named authors.
+
+### Retro Visualizer
+
+| | |
+|---|---|
+| ![Now Playing window](docs/screenshots/now-playing.jpg) | ![Classic Analyzer - Bars](docs/screenshots/retro-classic-analyzer.jpg) |
+| *Now Playing window: album art, title and progress over the visualiser* | *Classic Analyzer – Bars* |
+| ![Plasma Drop - Starburst](docs/screenshots/retro-plasma-starburst.jpg) | ![Kaleido Cell - Mandala](docs/screenshots/retro-kaleido-mandala.jpg) |
+| *Plasma Drop – Starburst* | *Kaleido Cell – Mandala* |
+| ![Alchemist - Rose](docs/screenshots/retro-alchemist-rose.jpg) | ![Star Scope - Tunnel](docs/screenshots/retro-star-tunnel.jpg) |
+| *Alchemist – Rose* | *Star Scope – Tunnel* |
+
+## Features
+- **MusicBee tabs:** under **Services** in the left navigator, click **MilkDrop 3** or **Retro Visualizer**. To keep one as a tab, right-click it and choose **Open in New Tab**.
+- **Hover buttons:** move the mouse to the top-right corner of a visualiser and two buttons appear, **Presets** and **Full screen**. They fade out again when the mouse leaves.
+- **Full screen** covers every monitor. When you leave full screen, MilkDrop goes back into its tab without restarting.
+- **MilkDrop preset browser:**
+  - A searchable list of all your presets. Click one or use the arrow keys, and it shows straight away.
+  - Previous, Next, Random and Back buttons.
+  - **Randomise every N seconds**.
+- **Keyboard:** click the visualiser, then use **→/↓** for the next preset and **←/↑** for the previous one.
+- **MilkDrop's own auto-switching is off.** Presets change only when you change them or when Randomise is on.
+- **Frame rate follows your monitors:** visualisers run at the refresh rate of the monitor they're on (60, 120, 144 Hz…).
+- **Now Playing window** (**View → Milkdrop Visualiser - Now Playing**): album art, title, artist, album and a progress bar over the visualiser. Press **N** to show or hide the card.
+- **Robust MilkDrop hosting:** MilkDrop runs as its own process. A crash or a stuck shader can't take MusicBee down, and a hung MilkDrop is closed automatically.
+
+## Install
+1. Download `mb_MilkdropVisualiser.dll` from the [latest release](../../releases/latest).
+2. Close MusicBee and copy the DLL into `%APPDATA%\MusicBee\Plugins`. A portable install uses its own `Plugins` folder.
+3. Start MusicBee and enable **MusicBee Milkdrop Visualiser 3.7** under **Preferences → Plugins**, if it isn't enabled already.
+4. **For MilkDrop:** install [MilkDrop 3](https://github.com/milkdrop2077/MilkDrop3/releases). The tab finds `MilkDrop 3.exe` on your Desktop, in Downloads or in Program Files. If it's somewhere else, it asks you where it is.
+
+**Requirements:** Windows 10 or 11, MusicBee 3.x and .NET Framework 4.8. The Retro Visualizer works without MilkDrop.
+
+## How it works
+- **Retro Visualizer:**
+  - It's a small software renderer, drawn on a background thread so MusicBee's interface stays responsive.
+  - It listens to what your PC is playing (WASAPI loopback) and reacts only while MusicBee is playing.
+  - If the loopback is silent, for example with MusicBee in WASAPI exclusive mode, it falls back to MusicBee's own spectrum data.
+- **MilkDrop 3:**
+  - The plugin starts MilkDrop and places its window inside MusicBee.
+  - It talks to MilkDrop through the same shared-memory channel that MilkDrop's companion app MilkPanel uses. That channel isn't documented anywhere; [docs/milkdrop3-ipc.md](docs/milkdrop3-ipc.md) has what I worked out for MilkDrop 3.37.
+  - There is no "load this file" command, so a preset is chosen by driving MilkDrop's own preset list. The plugin then checks MilkDrop's report of the current preset to confirm it loaded.
+  - While the plugin runs MilkDrop, it temporarily writes the window and frame-rate options into MilkDrop's `settings.ini`. Your original file is put back afterwards.
+
+## Build
+```
+dotnet build plugin/RetroVis.csproj -c Release    # -> plugin/bin/Release/net48/mb_MilkdropVisualiser.dll
+dotnet build harness/Harness.csproj -c Release    # RetroVisPreview.exe: preview and test harness
+```
+`RetroVisPreview.exe --shots DIR` renders every Retro preset to PNG. The `--milk*` options run the MilkDrop integration tests against a copy of a MilkDrop 3 install.
+
+## Credits
+- MilkDrop was created by Ryan Geiss at Nullsoft. MilkDrop 3 is by [milkdrop2077](https://github.com/milkdrop2077/MilkDrop3) and is BSD-licensed. This plugin is not affiliated with either.
+- The MilkDrop presets are by their respective authors and are distributed with MilkDrop 3.
+- `plugin/MusicBeeInterface.cs` is the MusicBee plugin API file by Steven Mayall.
+
+## License
+MIT, see [LICENSE](LICENSE). This covers this plugin's own code only.
