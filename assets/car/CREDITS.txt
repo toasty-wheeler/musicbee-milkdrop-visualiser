@@ -1,0 +1,5 @@
+charger.glb
+"1969 Dodge Charger R/T [GT2/PSX Style]" by SMLiberato
+https://sketchfab.com/3d-models/2856e53227fa445092da3cc41078618c
+Licensed under Creative Commons Attribution 4.0 (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Used unmodified (embedded in the plugin; scaled and oriented at load time).
