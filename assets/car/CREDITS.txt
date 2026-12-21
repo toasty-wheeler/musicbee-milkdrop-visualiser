@@ -1,0 +1,6 @@
+suzuka.glb
+"Hot Wheels MS-T Suzuka (Hot Wheels: Velocity X)" by maregajavier
+https://sketchfab.com/3d-models/hot-wheels-ms-t-suzuka-hot-wheels-velocity-x-8e479690a8104322acd1774d12e72591
+Licensed under Creative Commons Attribution 4.0 (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+The file is unmodified (embedded in the plugin). At load time it is scaled and oriented, and at run time
+the wheels spin and steer, the body leans, the tail lights glow and turbo flames come out of the diffuser.
