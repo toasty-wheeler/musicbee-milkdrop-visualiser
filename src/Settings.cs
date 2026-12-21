@@ -16,6 +16,7 @@ namespace RetroVis
     public static int Fps = 0;   // 0 = follow the refresh rate of the monitor the visualizer is on
     public static bool MilkRandomise;        // MilkDrop: switch to a random preset every MilkSeconds
     public static int MilkSeconds = 30;
+    public static string FullMonitors = "";  // device names to go full screen on, comma separated; empty = every monitor
     public static bool ShowCard = true;
     public static string MilkDropExe;     // path to an installed "MilkDrop 3.exe"   // album art + track info over the visualizer (window/tab)
     public static System.Drawing.Rectangle WindowBounds;
@@ -42,6 +43,7 @@ namespace RetroVis
             case "quality": Quality = Math.Max(0, Math.Min(2, n)); break;
             case "source": SourceMode = Math.Max(0, Math.Min(2, n)); break;
             case "fps_cap": Fps = n <= 0 ? 0 : Math.Max(20, Math.Min(360, n)); break;   // (old "fps" key ignored: it was never user-set)
+            case "full_monitors": FullMonitors = v; break;
             case "milk_randomise": MilkRandomise = n != 0; break;
             case "milk_seconds": MilkSeconds = Math.Max(3, Math.Min(3600, n)); break;
             case "window":
@@ -66,7 +68,7 @@ namespace RetroVis
         var lines = new List<string>
         {
           "vis=" + VisIndex, "auto_cycle=" + (AutoCycle ? 1 : 0), "cycle_seconds=" + CycleSeconds,
-          "song_titles=" + (ShowTitles ? 1 : 0), "show_card=" + (ShowCard ? 1 : 0), "quality=" + Quality, "source=" + SourceMode, "fps_cap=" + Fps, "milk_randomise=" + (MilkRandomise ? 1 : 0), "milk_seconds=" + MilkSeconds, "milkdrop_exe=" + (MilkDropExe ?? ""),
+          "song_titles=" + (ShowTitles ? 1 : 0), "show_card=" + (ShowCard ? 1 : 0), "quality=" + Quality, "source=" + SourceMode, "fps_cap=" + Fps, "full_monitors=" + FullMonitors, "milk_randomise=" + (MilkRandomise ? 1 : 0), "milk_seconds=" + MilkSeconds, "milkdrop_exe=" + (MilkDropExe ?? ""),
           $"window={WindowBounds.X},{WindowBounds.Y},{WindowBounds.Width},{WindowBounds.Height}",
         };
         lock (PresetOf) foreach (var kv in PresetOf) lines.Add("preset." + kv.Key + "=" + kv.Value);

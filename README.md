@@ -3,9 +3,9 @@
 A [MusicBee](https://getmusicbee.com/) plugin that adds two visualiser engines to MusicBee:
 
 - **MilkDrop 3**: your installed [MilkDrop3](https://github.com/milkdrop2077/MilkDrop3) runs inside MusicBee's tabs and windows, with a preset browser.
-- **Retro Visualizer**: built-in visualisers in the style of classic media players. 8 visualisers with 47 presets, including **Night Drive**, a 3D car drifting down a neon highway to the music.
+- **Retro Visualizer**: built-in visualisers in the style of classic media players. 10 visualisers with 55 presets, including **Night Drive**, a 3D car drifting down a neon highway to the music, **Kelp Run**, a fish weaving through a seaweed forest, and **Canyon Run**, a futuristic jet racing through canyons, tunnels and a sea battle.
 
-Both can run in a MusicBee tab, a docked panel, a "Now Playing" window, or full screen across all your monitors.
+Both can run in a MusicBee tab, a docked panel, a "Now Playing" window, or full screen on the monitors you choose.
 
 ## Screenshots
 
@@ -34,11 +34,15 @@ The presets shown come with MilkDrop3 and were made by their named authors.
 | *Alchemist – Rose* | *Star Scope – Tunnel* |
 | ![Night Drive - Synthwave night](docs/screenshots/night-drive-synthwave.jpg) | ![Night Drive - Sunset drive](docs/screenshots/night-drive-sunset.jpg) |
 | *Night Drive – Synthwave night* | *Night Drive – Sunset drive* |
+| ![Night Drive - crossroads in the city](docs/screenshots/night-drive-city.jpg) | ![Night Drive - coast road](docs/screenshots/night-drive-coast.jpg) |
+| *Night Drive – crossroads in the city* | *Night Drive – coast road* |
+| ![Kelp Run - Kelp Forest](docs/screenshots/kelp-run.jpg) | ![Canyon Run - Golden hour](docs/screenshots/canyon-run.jpg) |
+| *Kelp Run – Kelp Forest* | *Canyon Run – Golden hour* |
 
 ## Features
 - **MusicBee tabs:** under **Services** in the left navigator, click **MilkDrop 3** or **Retro Visualizer**. To keep one as a tab, right-click it and choose **Open in New Tab**.
 - **Hover buttons:** move the mouse to the top-right corner of a visualiser and two buttons appear, **Presets** and **Full screen**. They fade out again when the mouse leaves.
-- **Full screen** covers every monitor. When you leave full screen, MilkDrop goes back into its tab without restarting.
+- **Full screen** covers the monitors you choose: hover over the **Full screen** button to pick them. When you leave full screen, MilkDrop goes back into its tab without restarting.
 - **MilkDrop preset browser:**
   - A searchable list of all your presets. Click one or use the arrow keys, and it shows straight away.
   - Previous, Next, Random and Back buttons.
@@ -46,12 +50,14 @@ The presets shown come with MilkDrop3 and were made by their named authors.
 - **Keyboard:** click the visualiser, then use **→/↓** for the next preset and **←/↑** for the previous one.
 - **MilkDrop's own auto-switching is off.** Presets change only when you change them or when Randomise is on.
 - **Frame rate follows your monitors:** visualisers run at the refresh rate of the monitor they're on (60, 120, 144 Hz…).
-- **Night Drive:** a PS1-style 3D scene. A low-poly supercar drifts endlessly down a curving highway while the city, road edges and sky pulse with the music; louder music means harder drifts, and when the music kicks in the turbo fires flames out of the diffuser. Each tunnel, lit by colour-changing lamps that strobe across the car, leads to a random area: the neon city, a vaporwave landscape of wireframe hills and palm trees, or a coast road between a cliff and the sea with the sun reflecting off the water. Also jet fighters flying past in formation, blimps showing the song's elapsed time, shooting stars, road signs showing the playing artist and song, and a PS1-style spinning CD with the album art.
+- **Night Drive:** a PS1-style 3D scene. A low-poly supercar drifts endlessly down a curving highway while the city, road edges and sky pulse with the music; louder music means harder drifts, and when the music kicks in the turbo fires flames out of the diffuser. Each tunnel, lit by colour-changing lamps that strobe across the car, leads to a random area: the neon city, a vaporwave landscape of wireframe hills and palm trees, or a coast road between a cliff and the sea with the sun reflecting off the water. The city has crossroads, flyovers, long rail and road bridges, and small trucks that flash their high beams at you. The vaporwave desert has hills that move with the bass, statues, pyramids, dune buggies, a neon motel and, rarely, a giant sandworm. The coast has rolling surf, a lighthouse, sailboats, gulls, dolphins and the odd whale. Also swing-wing fighters that fly in formation, break away and sometimes send one down to show off over the road, blimps showing the song's elapsed time, shooting stars, road signs showing the playing artist and song, and a PS1-style spinning CD with the album art.
+- **Kelp Run:** a fish seen over its shoulder, weaving through a dense seaweed forest that works as the equaliser: bass on the left, treble on the right. It follows the beat, notes and energy of the song, picks a side where the path splits, and barrel-rolls through holes in walls of kelp. 4 presets.
+- **Canyon Run:** a futuristic jet on an endless course. First a canyon with bridges, monorails and tight turns it drifts through. Then a tunnel with revolver doors that turn one chamber per beat and leave a single way through, forks whose doors slam shut until one is left, and a glass stretch along the sea floor. Then low over open water between warships firing broadsides on the beat, and into the next canyon. The tunnel's ribs are equalisers. Each of the 4 presets has its own jet, light and colours.
 - **Now Playing window** (**View → Milkdrop Visualiser - Now Playing**): album art, title, artist, album and a progress bar over the visualiser. Press **N** to show or hide the card.
 - **Robust MilkDrop hosting:** MilkDrop runs as its own process. A crash or a stuck shader can't take MusicBee down, and a hung MilkDrop is closed automatically.
 
 ## Install
-1. Download `MusicBee-Milkdrop-Visualiser-3.7.2-Setup.exe` from the [latest release](../../releases/latest) and run it.
+1. Download `MusicBee-Milkdrop-Visualiser-3.7.3-Setup.exe` from the [latest release](../../releases/latest) and run it.
 2. It installs the plugin into `%APPDATA%\MusicBee\Plugins`, with **MilkDrop 3.37 bundled** in a `MilkDrop3` folder next to it, so there's nothing else to download. For a portable or Program Files copy of MusicBee, pick its `Plugins` folder on the folder page. If MusicBee is open, the installer offers to close it.
 3. Start MusicBee and enable **MusicBee Milkdrop Visualiser 3.7** under **Preferences → Plugins**, if it isn't enabled already.
 
@@ -84,6 +90,7 @@ dotnet build harness/Harness.csproj -c Release    # RetroVisPreview.exe: preview
 - The MilkDrop presets are by their respective authors and are distributed with MilkDrop 3.
 - `plugin/MusicBeeInterface.cs` is the MusicBee plugin API file by Steven Mayall.
 - Night Drive car: ["Hot Wheels MS-T Suzuka (Hot Wheels: Velocity X)"](https://sketchfab.com/3d-models/hot-wheels-ms-t-suzuka-hot-wheels-velocity-x-8e479690a8104322acd1774d12e72591) by maregajavier, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The model file is unmodified and embedded in the plugin from `assets/car/suzuka.glb`; at run time the plugin straightens its wheels and animates the wheels, body lean, tail lights and turbo flames.
+- Canyon Run jets and ships, all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), modified as described in [assets/jets/CREDITS.txt](assets/jets/CREDITS.txt): ["Fighter jet"](https://sketchfab.com/3d-models/fighter-jet-36d5b9c904ee4eea9a55ab0eccf7dee8) by Kai Xiang, ["GD55_JohnnyChen_MOD2"](https://sketchfab.com/3d-models/gd55-johnnychen-mod2-59e6222e35ec4a11a02b211ec3da824c) by xplusn, ["Futuristic Jet Plane"](https://sketchfab.com/3d-models/futuristic-jet-plane-e74ee75e1aaf42deac16fe11aa4933e5) by Yash Dushettiwar, ["Sci Fi Jet Fighter Plane"](https://sketchfab.com/3d-models/sci-fi-jet-fighter-plane-2956c1941f8a46b49b2b63f9737a7f99) by Matrix Rex, ["USS Zumwalt (DDG-1000)"](https://sketchfab.com/3d-models/uss-zumwalt-ddg-1000-f521d9c702284768adeeddef199389a0) by Yakudami, ["Episode 62 - Battleship"](https://sketchfab.com/3d-models/episode-62-battleship-30945034db6d4a4fa829805cf04dc6cf) by dartuchiwa.
 
 ## License
-MIT, see [LICENSE](LICENSE). This covers this plugin's own code only; the car model in `assets/car` is CC BY 4.0, as credited above.
+MIT, see [LICENSE](LICENSE). This covers this plugin's own code only; the models in `assets/car` and `assets/jets` are CC BY 4.0, as credited above.

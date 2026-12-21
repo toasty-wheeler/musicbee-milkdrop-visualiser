@@ -107,6 +107,21 @@ namespace RetroVis
     }
 
     // ---------- rendering ----------
+    // Sharp visualizers start at full window resolution and step down only when they can't hold
+    // about 60 frames a second (a sharp picture matters more than 144 of them). Called with the time each frame took to draw and show.
+    float sharpness = 1f, frameMs; int settle;
+    public void ReportFrame(double ms, int fps)
+    {
+      if (settle < 20) { settle++; frameMs = (float)ms; return; }              // let a new size warm up first
+      frameMs += ((float)ms - frameMs) * 0.05f;
+      settle++;
+      float budget = 1000f / Math.Max(20, Math.Min(60, fps)) * (Settings.Quality == 2 ? 0.95f : 0.75f);
+      float want = sharpness;
+      if (frameMs > budget && settle > 40) want = Math.Max(0.25f, Math.Min(sharpness - 0.1f, sharpness * (float)Math.Sqrt(0.85f * budget / frameMs)));
+      else if (sharpness < 1 && settle > 600 && frameMs < budget * 0.55f) want = Math.Min(1f, sharpness + 0.1f);
+      if (want != sharpness) { sharpness = want; settle = 0; }
+    }
+
     public int[] Render(int clientW, int clientH, float dt, out int w, out int h, out bool pixelated)
     {
       lock (gate)
@@ -129,9 +144,11 @@ namespace RetroVis
         else
         {
           int maxW = Settings.Quality == 0 ? 320 : Settings.Quality == 1 ? 480 : 720;
-          rw = Math.Min(clientW, maxW); rh = Math.Max(8, (int)(rw * aspect));
+          rw = Math.Min(clientW, maxW);
+          if (v.Sharp) rw = Math.Max(rw, (int)(clientW * (Settings.Quality == 0 ? Math.Min(0.5f, sharpness) : sharpness)));
+          rh = rw == clientW ? Math.Max(8, clientH) : Math.Max(8, (int)(rw * aspect));
         }
-        if (surf.Resize(rw, rh)) { needStart = true; output = new int[rw * rh]; }
+        if (surf.Resize(rw, rh)) { output = new int[rw * rh]; if (!needStart) v.Resized(surf); }
         if (needStart) { v.Start(surf); needStart = false; }
         v.Render(surf, Audio, Math.Min(dt, 0.1f));
 

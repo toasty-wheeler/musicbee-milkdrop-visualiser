@@ -222,6 +222,12 @@ namespace RetroVis
       if (r < 0.5f) r = 0.5f;
       int x0 = (int)(cx - r), x1 = (int)(cx + r + 1), y0 = (int)(cy - r), y1 = (int)(cy + r + 1);
       if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 >= W) x1 = W - 1; if (y1 >= H) y1 = H - 1;
+      if (r > 60) { Raster3D.Rows(y0, y1 + 1, (a, b) => GlowRows(cx, cy, r, c, x0, x1, a, b - 1)); return; }   // big ones on several threads
+      GlowRows(cx, cy, r, c, x0, x1, y0, y1);
+    }
+
+    void GlowRows(float cx, float cy, float r, int c, int x0, int x1, int y0, int y1)
+    {
       float ir2 = 1f / (r * r);
       for (int y = y0; y <= y1; y++)
       {

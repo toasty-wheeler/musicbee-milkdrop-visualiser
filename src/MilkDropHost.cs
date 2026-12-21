@@ -785,13 +785,23 @@ namespace RetroVis
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
         BackColor = Color.FromArgb(70, 70, 80); Padding = new Padding(1); KeyPreview = true;
       }
-      protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); BeginInvoke((Action)Close); }
+      protected override void OnDeactivate(EventArgs e) 
+      {
+        base.OnDeactivate(e);
+        // Loading a preset or the main window can take activation away while the user is still
+        // pointing at the list; only close when the mouse is elsewhere (clicks outside close it too).
+        if (!Rectangle.Inflate(Bounds, 20, 60).Contains(Cursor.Position)) BeginInvoke((Action)Close);
+      }
       protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ClassStyle |= 0x00020000 /*CS_DROPSHADOW*/; return cp; } }
     }
 
+    ContextMenuStrip retroMenu;
+    public bool PopupOpen => presetDrop != null && !presetDrop.IsDisposed && presetDrop.Visible || retroMenu != null && !retroMenu.IsDisposed && retroMenu.Visible;
+
     void ShowRetroMenu(Point screen)
     {
-      var m = new ContextMenuStrip();
+      var m = retroMenu = new ContextMenuStrip();
+      OverlayBar.KeepWhilePointing(m);
       m.Closed += (s, e) => BeginInvoke((Action)(() => m.Dispose()));
       var all = VisCatalog.Create();
       for (int vi = 0; vi < all.Length; vi++)

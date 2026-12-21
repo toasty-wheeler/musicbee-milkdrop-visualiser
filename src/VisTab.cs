@@ -38,12 +38,14 @@ namespace RetroVis
 
     // ---------- hover buttons ----------
     OverlayBar bar;
+    public bool PointerOnBar => bar != null && bar.PointerInside;
 
     protected override void OnHandleCreated(EventArgs e)
     {
       base.OnHandleCreated(e);
       if (bar != null) return;
       bar = new OverlayBar(this) { IsFullscreen = fullscreenHost };
+      bar.HoldOpen = () => current is MilkDropHost h ? h.PopupOpen : Canvas != null && Canvas.MenuOpen;
       bar.FullscreenClicked += (s, a) => FullscreenToggle?.Invoke(this, EventArgs.Empty);
       bar.PresetsClicked += (s, a) =>
       {

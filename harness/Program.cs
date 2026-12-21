@@ -31,6 +31,209 @@ static class Program
     if (args.Length > 1 && args[0] == "--milkauto") return MilkAutoTest.Run(args[1]);
     if (args.Length > 1 && args[0] == "--titleshot") { var p = new Panel { Size = new Size(960, 540) }; Engine.NowPlaying = "The Placeholder Band \u2013 Neon Skyline (Extended Night Drive Mix)"; var o = new TitleOverlay(p); typeof(TitleOverlay).GetMethod("Build", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(o, null); var img = (Bitmap)typeof(TitleOverlay).GetField("image", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(o); using (var bg = new Bitmap(960, 200)) { using (var g = Graphics.FromImage(bg)) { using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 960, 200), Color.FromArgb(30, 60, 140), Color.FromArgb(200, 120, 220), 0f)) g.FillRectangle(lg, 0, 0, 960, 200); g.DrawImage(img, 18, 200 - img.Height - 18); } bg.Save(args[1]); } Console.WriteLine("title " + img.Size); return 0; }
 
+    if (args.Length > 0 && args[0] == "--divecount")
+    {
+      // 2.5 simulated minutes at a tiny size: packs seen, dives flown, and nothing thrown
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false);
+      var plF = typeof(NightDrive).GetField("planes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+      int packs = 0, dives = 0, before = 0; bool was = false;
+      for (int f = 0; f < 60 * 150; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _);
+        var l = (System.Collections.IList)plF.GetValue(e.All[7]); bool d = false;
+        foreach (var pl in l) if ((int)pl.GetType().GetField("Phase").GetValue(pl) == 1) d = true;
+        if (d && !was) dives++; was = d; if (l.Count > 0 && before == 0) packs++; before = l.Count;
+      }
+      Console.WriteLine($"area {Environment.GetEnvironmentVariable("ND_AREA")}: {packs} packs, {dives} dives");
+      return 0;
+    }
+    if (args.Length > 1 && args[0] == "--tomcat")
+    {
+      // close-ups, wings swept and spread
+      var e = new Engine(); e.Analyzer.Feed = new SynthFeed(); e.Select(7, 0, false); e.Render(960, 540, 1 / 60f, out _, out _, out _);
+      var nd = e.All[7]; var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+      var r3 = (Raster3D)typeof(NightDrive).GetField("r3", B).GetValue(nd); var srf = (Surface)typeof(NightDrive).GetField("surface", B).GetValue(nd);
+      var PT = typeof(NightDrive).GetNestedType("Plane", System.Reflection.BindingFlags.NonPublic);
+      using (var bmp = new Bitmap(1920, 540))
+      {
+        for (int k = 0; k < 2; k++)
+        {
+          srf.FillRect(0, 0, srf.W, srf.H, Surface.Rgb(40, 15, 70));
+          r3.Begin(srf, new V3(5, 6, -9), new V3(0, 0, 0), 0.9f, 0);
+          var p = Activator.CreateInstance(PT); PT.GetField("Wings").SetValue(p, (float)k); PT.GetField("Burn").SetValue(p, k == 0 ? 0.25f : 1f);
+          typeof(NightDrive).GetMethod("DrawTomcat", B).Invoke(nd, new object[] { p, new V3(0, 0, 0), 1f, 0 }); r3.Flush();
+          for (int y = 0; y < srf.H; y++) for (int x = 0; x < srf.W; x++) bmp.SetPixel(k * 960 + x, y, Color.FromArgb(255, Color.FromArgb(srf.Px[y * srf.W + x])));
+        }
+        bmp.Save(args[1]);
+      }
+      return 0;
+    }
+    if (args.Length > 1 && args[0] == "--sealife")
+    {
+      // --sealife DIR: 2.5 simulated minutes of coast; how long whales and dolphins are really on screen, plus pictures; jet roll log
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); var nd = e.All[7];
+      bool Vis3(object d) { var c = (V3)ND.GetMethod("DolphinAt", B).Invoke(nd, new object[] { d, 0.5f }); return ((Raster3D)ND.GetField("r3", B).GetValue(nd)).ProjectVisible(c, out _, out _); }
+      object G(object ob, string n) => ob.GetType().GetField(n).GetValue(ob);
+      int whales = 0, wf = 0, df = 0, coast = 0, shots = 0, dshots = 0; object lastW = null; float lastShot = -9;
+      for (int f = 0; f < 60 * 150; f++)
+      {
+        fd.T += 1 / 60.0; var px = e.Render(480, 270, 1 / 60f, out int sw, out int sh, out _);
+        var r3 = (Raster3D)ND.GetField("r3", B).GetValue(nd); double ox = (double)ND.GetField("originX", B).GetValue(nd), oz = (double)ND.GetField("originZ", B).GetValue(nd);
+        if (f > 60 * 15) coast++;
+        var wh = ND.GetField("whale", B).GetValue(nd); bool seeW = false, seeD = false;
+        if (wh != null)
+        {
+          if (wh != lastW) { whales++; lastW = wh; }
+          float t = (float)G(wh, "T"); var P = (V3)G(wh, "P");
+          if (t > 0.6f && t < 3.4f) seeW = r3.ProjectVisible(new V3(P.X - (float)ox, 9, P.Z - (float)oz), out _, out _);
+        }
+        foreach (var d in (System.Collections.IList)ND.GetField("dolphins", B).GetValue(nd))
+          if ((bool)G(d, "Up") && (float)G(d, "T") > 0.4f && (float)G(d, "T") < 1.1f && Vis3(d)) seeD = true;
+        if (seeW) wf++; if (seeD) df++;
+        bool mid = seeW && (float)G(wh, "T") > 1.6f;
+        if ((mid && shots < 3 || seeD && dshots < 3) && fd.T - lastShot > 2.5)
+        {
+          lastShot = (float)fd.T; string nm = mid ? "whale" + shots++ : "dolphin" + dshots++;
+          var big = e.Render(960, 540, 0.0001f, out int bw, out int bh, out _);
+          using (var bmp = new Bitmap(bw, bh)) { for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) bmp.SetPixel(x, y, Color.FromArgb(255, Color.FromArgb(big[y * bw + x]))); bmp.Save(Path.Combine(args[1], nm + ".png")); }
+        }
+      }
+      Console.WriteLine($"{coast / 60} s of coast: {whales} whales, on screen mid-leap {wf / 60.0:0.0} s; dolphins on screen {df / 60.0:0.0} s");
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--jetlog")
+    {
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); float h0 = 0; int done = 0;
+      for (int f = 0; f < 60 * 90 && done < 2; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _);
+        foreach (var p in (System.Collections.IList)ND.GetField("planes", B).GetValue(e.All[7]))
+        {
+          float F(string n) => (float)p.GetType().GetField(n).GetValue(p);
+          if ((int)p.GetType().GetField("Phase").GetValue(p) != 2) continue;
+          float t = F("PhaseT"); if (t < 0.02f) { h0 = F("Heading"); Console.WriteLine("-- jet"); }
+          if (t < 6 && (int)(t * 60 + 0.5f) % 30 == 0) Console.WriteLine($"t={t:0.0} bank={F("Bank") * 57.3:0} deg rate={F("BankV") * 57.3:0} heading={(F("Heading") - h0) * 57.3:0} height={F("Y"):0}");
+          if (t > 6 && t < 6.017f) done++;
+        }
+      }
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--decklog")
+    {
+      // every bridge met on a long drive, and what its piers stand on
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); var nd = e.All[7]; var seen = new System.Collections.Generic.HashSet<object>();
+      for (int f = 0; f < 60 * 100; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _);
+        foreach (System.Collections.IEnumerable list in ((System.Collections.IDictionary)ND.GetField("decks", B).GetValue(nd)).Values)
+          foreach (var d in list) if (seen.Add(d)) foreach (var an in new[] { "A", "B" })
+          {
+            var arm = d.GetType().GetField(an).GetValue(d); if (arm == null) continue; var wet = (bool[])arm.GetType().GetField("Wet").GetValue(arm); int c = 0; foreach (bool x in wet) if (x) c++;
+            if (c > 0) Console.WriteLine($"t={f / 60.0:0} deck at {d.GetType().GetField("I").GetValue(d)}{an}: {c} piers in water, length {arm.GetType().GetField("Len").GetValue(arm):0}, end at {arm.GetType().GetField("End").GetValue(arm):0.0}");
+          }
+      }
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--wormlog")
+    {
+      // how often worms and buggies turn up in the desert, and how long the worm's body is on screen
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); var nd = e.All[7]; int worms = 0, packs = 0, seen = 0, desert = 0; object last = null; bool had = false;
+      var r3 = ND.GetField("r3", B).GetValue(nd); var proj = r3.GetType().GetMethod("Project"); var ringF = (V3[,])ND.GetField("wormRing", B).GetValue(nd);
+      for (int f = 0; f < 60 * 100; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(240, 135, 1 / 60f, out int pw, out int ph, out _);
+        var wm = ND.GetField("worm", B).GetValue(nd); if (wm != null && wm != last) worms++; last = wm;
+        if ((int)ND.GetMethod("Biome", B).Invoke(nd, new object[] { (long)((double)ND.GetField("carS", B).GetValue(nd) / 2) }) == 1) desert++;
+        bool any = ((System.Collections.IList)ND.GetField("buggies", B).GetValue(nd)).Count > 0; if (any && !had) packs++; had = any;
+        if (wm != null) for (int k = 0; k < 20; k++) { var o = new object[] { ringF[k, 1], 0f, 0f, 0f }; if ((bool)proj.Invoke(r3, o) && (float)o[1] > 0 && (float)o[1] < pw && (float)o[2] > 0 && (float)o[2] < ph && ringF[k, 1].Y > 2) { seen++; break; } }
+      }
+      Console.WriteLine($"{desert / 60} s of desert: {worms} worms, on screen {seen / 60.0:0.0} s; {packs} buggy packs");
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--peellog")
+    {
+      // on the coast: which way does every jet end up going, compared with the sea side?
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); var nd = e.All[7];
+      var from = new System.Collections.Generic.Dictionary<object, float>(); var done = new System.Collections.Generic.HashSet<object>(); int good = 0, bad = 0, show = 0;
+      for (int f = 0; f < 60 * 150; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _);
+        long seg = (long)((double)ND.GetField("carS", B).GetValue(nd) / 2); if ((int)ND.GetMethod("Biome", B).Invoke(nd, new object[] { seg }) != 2) continue;
+        int sea = -(int)ND.GetMethod("CliffSide", B).Invoke(nd, new object[] { seg });
+        foreach (var p in (System.Collections.IList)ND.GetField("planes", B).GetValue(nd))
+        {
+          var T = p.GetType(); float age = (float)T.GetField("Age").GetValue(p), h = (float)T.GetField("Heading").GetValue(p), sb = (float)T.GetField("SplitBase").GetValue(p); int ph = (int)T.GetField("Phase").GetValue(p);
+          if (!from.ContainsKey(p) && ph == 0) { if (age > sb - 0.1f) from[p] = h; continue; }
+          float v = ph == 2 ? (float)T.GetField("Turned").GetValue(p) : from.ContainsKey(p) ? (h - from[p]) * sea : 0; float pt = (float)T.GetField("PhaseT").GetValue(p);
+          if (ph == 2 ? pt > 4 : ph == 0 && age > sb + 3) if (done.Add(p)) { if (ph == 2) { show++; if ((float)T.GetField("RollSide").GetValue(p) != sea) v = -1; } if (v > 0.3f) good++; else { bad++; Console.WriteLine($"t={f / 60.0:0.0} phase {ph} age {age:0.0} turned {v:0.00} turn {T.GetField("Turn").GetValue(p)} sea {sea} seg {(seg + 290) % 650}"); } }
+        }
+      }
+      Console.WriteLine($"jets turned out to sea: {good} ({show} of them show-offs), wrong way: {bad}");
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--dunelog")
+    {
+      // how much the vaporwave hills move: average height of the hilly cells every tenth of a second
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); var nd = e.All[7]; var pos = (V3[,])ND.GetField("vPos", B).GetValue(nd); var on = (bool[,])ND.GetField("vOn", B).GetValue(nd); var hs = new System.Collections.Generic.List<double>();
+      var was = new System.Collections.Generic.Dictionary<string, float>(); double ox0 = 0; int n = 0; double move = 0; var oxF = ND.GetField("originX", B); var ozF = ND.GetField("originZ", B);
+      for (int f = 0; f < 60 * 26; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _); if (f < 60 * 14 || f % 6 != 0) continue;
+        double ox = (double)oxF.GetValue(nd), oz = (double)ozF.GetValue(nd); var now = new System.Collections.Generic.Dictionary<string, float>();
+        for (int x = 0; x < 37; x++) for (int z = 0; z < 37; z++) if (on[x, z]) { var key = Math.Round((pos[x, z].X + ox) / 13) + "," + Math.Round((pos[x, z].Z + oz) / 13); now[key] = pos[x, z].Y; if (was.TryGetValue(key, out float y)) { move += Math.Abs(y - pos[x, z].Y); n++; } }
+        was = now;
+      }
+      Console.WriteLine($"each point of the landscape moves {move / Math.Max(1, n) * 10:0.0} m a second on average");
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--trucklog")
+    {
+      var B = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; var ND = typeof(NightDrive);
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false); var nd = e.All[7];
+      var seen = new System.Collections.Generic.HashSet<object>(); float min = 99; int onc = 0;
+      for (int f = 0; f < 60 * 300; f++)
+      {
+        fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _);
+        double cs = (double)ND.GetField("carS", B).GetValue(nd); float la = (float)ND.GetField("lat", B).GetValue(nd);
+        foreach (var t in (System.Collections.IList)ND.GetField("trucks", B).GetValue(nd))
+        {
+          double dd = (double)t.GetType().GetField("S").GetValue(t) - cs; if (Math.Abs(dd) > 4.5) continue;
+          if (seen.Add(t) && (int)t.GetType().GetField("Dir").GetValue(t) < 0) onc++;
+          min = Math.Min(min, Math.Abs((float)t.GetType().GetField("Lane").GetValue(t) - la));
+        }
+      }
+      Console.WriteLine($"5 min city: {seen.Count} trucks met, {onc} oncoming, closest centre-to-centre {min:0.0} m");
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--ndperf")
+    {
+      foreach (var sz in new[] { new Size(480, 270), new Size(960, 540), new Size(1920, 1080), new Size(3840, 1080) })
+      {
+        var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(7, 0, false);
+        var ts = new System.Collections.Generic.List<double>(); var sw = new Stopwatch();
+        int.TryParse(Environment.GetEnvironmentVariable("PERF_SKIP"), out int skip); for (int f = 0; f < skip; f++) { fd.T += 1 / 60.0; e.Render(120, 68, 1 / 60f, out _, out _, out _); }   // frames to drive before timing
+        for (int f = 0; f < 260; f++) { fd.T += 1 / 60.0; sw.Restart(); e.Render(sz.Width, sz.Height, 1 / 60f, out int pw, out _, out _); if (f > 60) ts.Add(sw.Elapsed.TotalMilliseconds); }
+        ts.Sort(); Console.WriteLine($"{sz.Width}x{sz.Height}: median {ts[ts.Count / 2]:0.0} ms, 95% {ts[ts.Count * 95 / 100]:0.0} ms");
+      }
+      return 0;
+    }
+    if (args.Length > 0 && args[0] == "--crperf")
+    {
+      // Canyon Run: frame times over a whole lap of canyon, tunnel and sea (CR_START picks where it begins); also checks that the plane fits every door
+      int W = args.Length > 2 ? int.Parse(args[1]) : 1920, H = args.Length > 2 ? int.Parse(args[2]) : 1080, secs = args.Length > 3 ? int.Parse(args[3]) : 10; Settings.Quality = 2;
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(9, 0, false); var ts = new System.Collections.Generic.List<double>(); var sw = new Stopwatch();
+      for (int f = 0; f < secs * 60; f++) { fd.T += 1 / 60.0; sw.Restart(); e.Render(W, H, f % 7 == 0 ? 1 / 30f : 1 / 60f, out _, out _, out _); if (f > 20) ts.Add(sw.Elapsed.TotalMilliseconds); }
+      ts.Sort(); Console.WriteLine($"{(IntPtr.Size == 8 ? 64 : 32)}-bit {W}x{H} from {Environment.GetEnvironmentVariable("CR_START")}: median {ts[ts.Count / 2]:0.0} ms, 95% {ts[ts.Count * 95 / 100]:0.0} ms, worst {ts[ts.Count - 1]:0.0}; {CanyonRun.DoorLog()}; {string.Join(" ", Array.ConvertAll(CanyonRun.Cost, c => (c / secs / 60).ToString("0.0")))}; {CanyonRun.Tris} triangles");
+      return 0;
+    }
+    if (args.Length > 1 && args[0] == "--monshot") { var mp = new MonitorPicker(); mp.LayoutMap(); using (var b = new Bitmap(mp.Width, mp.Height)) { mp.DrawToBitmap(b, new Rectangle(Point.Empty, b.Size)); b.Save(args[1]); } return 0; }
+    if (args.Length > 0 && args[0] == "--menutest") return MenuTest.Run();
     if (args.Length > 3 && args[0] == "--strip")
     {
       // --strip OUT.png VIS PRESET: 8 frames, one every 0.75 s, after a 3 s warm-up
@@ -42,9 +245,41 @@ static class Program
         int shot = 0;
         int warm = args.Length > 4 ? (int)(float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) * 60) : 180;
         int every = args.Length > 5 ? (int)(float.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture) * 60) : 45;
+        int waitSlot = int.TryParse(Environment.GetEnvironmentVariable("STRIP_SLOT"), out int wsl) ? wsl : 0; bool waitLift = Environment.GetEnvironmentVariable("STRIP_LIFT") == "1", waitTruck = Environment.GetEnvironmentVariable("STRIP_TRUCK") == "1", waitWorm = Environment.GetEnvironmentVariable("STRIP_WORM") == "1", waitBuggy = Environment.GetEnvironmentVariable("STRIP_BUGGY") == "1", waitDive = waitSlot > 0 || waitWorm || waitBuggy || waitTruck || waitLift || Environment.GetEnvironmentVariable("STRIP_DIVE") == "1";   // start capturing when a jet dives
+        var plF = typeof(NightDrive).GetField("planes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         for (int f = 0; f < warm + 8 * every && shot < 8; f++)
         {
           feed.T += 1 / 60.0;
+          if (waitDive && f == warm)
+          {
+            bool diving = false;
+            foreach (var pl in (System.Collections.IList)plF.GetValue(e.All[7])) if ((int)pl.GetType().GetField("Phase").GetValue(pl) == 1) diving = true;
+            if (waitTruck)
+            {
+              var BF = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; diving = false;
+              foreach (var tr in (System.Collections.IList)typeof(NightDrive).GetField("trucks", BF).GetValue(e.All[7]))
+              { double dd = (double)tr.GetType().GetField("S").GetValue(tr) - (double)typeof(NightDrive).GetField("carS", BF).GetValue(e.All[7]); if (dd < 95 && dd > 70) diving = true; }
+            }
+            if (waitWorm || waitBuggy)
+            {
+              var BF = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; diving = false;
+              if (waitWorm) { var wm = typeof(NightDrive).GetField("worm", BF).GetValue(e.All[7]); diving = wm != null && (float)wm.GetType().GetField("T").GetValue(wm) > 0.7f; }
+              else foreach (var bg in (System.Collections.IList)typeof(NightDrive).GetField("buggies", BF).GetValue(e.All[7])) if ((float)bg.GetType().GetField("T").GetValue(bg) > 6.5f) diving = true;
+            }
+            if (waitSlot > 0)   // 1 bridge, 4 crossroads
+            {
+              var BF = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; double cs = (double)typeof(NightDrive).GetField("carS", BF).GetValue(e.All[7]);
+              diving = (int)typeof(NightDrive).GetMethod("CitySlot", BF).Invoke(e.All[7], new object[] { (long)(cs / 2) + 45 }) == waitSlot && cs > 150;
+            }
+            if (waitLift)
+            {
+              var BF = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance; double cs = (double)typeof(NightDrive).GetField("carS", BF).GetValue(e.All[7]);
+              diving = (float)typeof(NightDrive).GetMethod("LiftAt", BF).Invoke(e.All[7], new object[] { (long)(cs / 2) + 25 }) > 0.1f;
+              if (diving) Console.WriteLine("ramp ahead at " + cs);
+            }
+            if (diving) { waitDive = false; Console.WriteLine("dive found"); }
+            else if (feed.T < 70) f--;
+          }
           var px = e.Render(960, 540, 1 / 60f, out int sw, out int sh, out bool pix);
           if (f >= warm && (f - warm) % every == 0)
           {

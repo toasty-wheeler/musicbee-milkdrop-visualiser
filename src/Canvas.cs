@@ -67,8 +67,10 @@ namespace RetroVis
           if (idle || cw < 4 || ch < 4) { Thread.Sleep(60); next = sw.Elapsed.TotalSeconds; continue; }
           try
           {
+            double t0 = sw.Elapsed.TotalMilliseconds;
             var px = Engine.Render(cw, ch, dt, out int w, out int h, out bool pixel);
             Blit(px, w, h, pixel, cw, ch);
+            Engine.ReportFrame(sw.Elapsed.TotalMilliseconds - t0, fps);
           }
           catch (Exception ex) { Debug.WriteLine(ex); Thread.Sleep(100); }
 
@@ -166,6 +168,7 @@ namespace RetroVis
     static void Stretch(IntPtr dc, int[] px, int w, int h, bool pixel, int cw, int ch)
     {
       var bi = new BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
+      if (w == cw && h == ch) pixel = true;                              // same size: a plain copy
       SetStretchBltMode(dc, pixel ? 3 /*COLORONCOLOR*/ : 4 /*HALFTONE*/);
       if (!pixel) SetBrushOrgEx(dc, 0, 0, IntPtr.Zero);
       StretchDIBits(dc, 0, 0, cw, ch, 0, 0, w, h, px, ref bi, 0, 0x00CC0020);
@@ -232,9 +235,13 @@ namespace RetroVis
 
     public void ShowMenuAt(Point screen) => BuildMenu().Show(screen);
 
+    ContextMenuStrip menu;
+    public bool MenuOpen => menu != null && !menu.IsDisposed && menu.Visible;
+
     ContextMenuStrip BuildMenu()
     {
-      var m = new ContextMenuStrip();
+      var m = menu = new ContextMenuStrip();
+      OverlayBar.KeepWhilePointing(m);
       m.Closed += (s, e) => BeginInvoke((Action)(() => m.Dispose()));
       var cur = Engine.Current;
       for (int vi = 0; vi < Engine.All.Length; vi++)
@@ -343,16 +350,29 @@ namespace RetroVis
         Bounds = b;
       }
       KeyPreview = false;
+      Display.FullScreensChanged += MonitorsChanged;
       Tab.FullscreenToggle += (s, e) => SetFullscreen(!full);
       Controls.Add(Tab);
       Tab.ContentMouseMove += (s, e) => { if (e.Location != lastMouse) { lastMouse = e.Location; lastMove = DateTime.UtcNow; ShowCursorNow(); } };
-      cursorTimer.Tick += (s, e) => { if (full && !cursorHidden && (DateTime.UtcNow - lastMove).TotalSeconds > 2) { Cursor.Hide(); cursorHidden = true; } };
+      cursorTimer.Tick += (s, e) => { if (full && cursorHidden && Tab.PointerOnBar) ShowCursorNow(); else if (full && !cursorHidden && !Tab.PointerOnBar && (DateTime.UtcNow - lastMove).TotalSeconds > 2) { Cursor.Hide(); cursorHidden = true; } };
       cursorTimer.Start();
     }
 
     void ShowCursorNow() { if (cursorHidden) { Cursor.Show(); cursorHidden = false; } }
 
     public bool CloseOnExitFullscreen;
+
+    // One picture across the chosen monitors; a monitor in between that isn't chosen is left uncovered.
+    void CoverMonitors()
+    {
+      var on = Display.FullScreens();
+      var b = on[0].Bounds; foreach (var s in on) b = Rectangle.Union(b, s.Bounds);
+      Bounds = b;
+      var reg = new Region(Rectangle.Empty);
+      foreach (var s in on) { var r = s.Bounds; r.Offset(-b.X, -b.Y); reg.Union(r); }
+      var old = Region; Region = reg; old?.Dispose();
+    }
+    void MonitorsChanged() { if (full) CoverMonitors(); }
 
     public void SetFullscreen(bool on)
     {
@@ -361,7 +381,7 @@ namespace RetroVis
       {
         restoreBounds = Bounds; restoreBorder = FormBorderStyle;
         FormBorderStyle = FormBorderStyle.None;
-        Bounds = SystemInformation.VirtualScreen;   // every monitor
+        CoverMonitors();
         TopMost = true;
         full = true; Tab.IsFullscreenHost = true;
         Interlocked.Increment(ref Canvas.FullscreenCount);
@@ -372,7 +392,7 @@ namespace RetroVis
         Interlocked.Decrement(ref Canvas.FullscreenCount);
         ShowCursorNow();
         if (CloseOnExitFullscreen) { Close(); return; }
-        TopMost = false;
+        TopMost = false; Region = null;
         FormBorderStyle = restoreBorder;
         Bounds = restoreBounds;
       }
@@ -383,6 +403,7 @@ namespace RetroVis
       if (full) { full = false; Interlocked.Decrement(ref Canvas.FullscreenCount); Settings.WindowBounds = restoreBounds; }
       else if (WindowState == FormWindowState.Normal) Settings.WindowBounds = Bounds;
       else Settings.WindowBounds = RestoreBounds;
+      Display.FullScreensChanged -= MonitorsChanged;
       ShowCursorNow();
       cursorTimer.Dispose();
       Settings.Save();

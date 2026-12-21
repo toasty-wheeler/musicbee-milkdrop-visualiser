@@ -7,6 +7,28 @@ namespace RetroVis
   // Monitor refresh rates, so visualizers run at the rate of the screen they're on.
   public static class Display
   {
+    // Monitors chosen for full screen (all of them until the user picks; never none).
+    public static Screen[] FullScreens()
+    {
+      var all = Screen.AllScreens;
+      if (string.IsNullOrEmpty(Settings.FullMonitors)) return all;
+      var want = Settings.FullMonitors.Split(',');
+      var got = Array.FindAll(all, s => Array.IndexOf(want, s.DeviceName) >= 0);
+      return got.Length > 0 ? got : all;
+    }
+
+    public static event Action FullScreensChanged;
+    public static void ToggleFullScreen(Screen s)
+    {
+      var now = FullScreens();
+      bool on = Array.Exists(now, x => x.DeviceName == s.DeviceName);
+      if (on && now.Length == 1) return;                                     // at least one stays on
+      var next = on ? Array.FindAll(now, x => x.DeviceName != s.DeviceName) : Array.FindAll(Screen.AllScreens, x => x.DeviceName == s.DeviceName || Array.Exists(now, y => y.DeviceName == x.DeviceName));
+      Settings.FullMonitors = next.Length == Screen.AllScreens.Length ? "" : string.Join(",", Array.ConvertAll(next, x => x.DeviceName));
+      Settings.Save();
+      FullScreensChanged?.Invoke();
+    }
+
     // Refresh rate (Hz) of the monitor showing most of this window; 60 if unknown.
     public static int RefreshRate(IntPtr hwnd)
     {

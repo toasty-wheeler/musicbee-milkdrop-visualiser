@@ -14,6 +14,11 @@ namespace RetroVis
     // Width of the fixed render resolution for pixelated ones (height follows the window aspect).
     public virtual int FixedWidth => 0;
 
+    // Drawn at the window's own resolution (as far as the CPU keeps up) instead of a small picture scaled up.
+    public virtual bool Sharp => false;
+    // The picture size changed while this visualizer was running.
+    public virtual void Resized(Surface s) => Start(s);
+
     // Called when this visualizer is shown, or its preset or size changes.
     public virtual void Start(Surface s) { }
     public abstract void Render(Surface s, AudioData a, float dt);
@@ -36,6 +41,8 @@ namespace RetroVis
       new Alchemist(),
       new StarScope(),
       new NightDrive(),
+      new KelpRun(),
+      new CanyonRun(),
     };
   }
 }

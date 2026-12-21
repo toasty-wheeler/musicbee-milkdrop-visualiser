@@ -8,7 +8,7 @@ namespace RetroVis
   // follows the bends and the music; spring-based weight transfer (body roll, inner rear wheel
   // lifting on direction changes); tyre marks and tail-light trails. Roadside buildings and a 360°
   // skyline follow the spectrum, the sun pulses with the bass, outlines cycle colour on beats.
-  public sealed class NightDrive : Vis
+  public sealed partial class NightDrive : Vis
   {
     public override string Name => "Night Drive";
     public override string[] Presets => new[] { "Synthwave night", "Outlines only", "Sunset drive" };
@@ -32,7 +32,7 @@ namespace RetroVis
     // ---------- track: integrated from a curvature function, sampled every Step units ----------
     const double Step = 2.0;
     const float RoadHalf = 6f, Rumble = 0.9f, ViewDist = 220f;
-    struct Sample { public double X, Z; public float Y, Heading; }
+    struct Sample { public double X, Z; public float Y, Heading, Lift; }   // Lift: how far the road is raised above the ground (flyovers)
     readonly List<Sample> track = new List<Sample>();
     long firstIndex;
 
@@ -47,7 +47,8 @@ namespace RetroVis
         var p = track[track.Count - 1];
         double s = (firstIndex + track.Count) * Step;
         float h = p.Heading + Curvature(s) * 0.0125f * (float)Step;
-        track.Add(new Sample { Heading = h, X = p.X + Math.Sin(h) * Step, Z = p.Z + Math.Cos(h) * Step, Y = Height(s) });
+        float lift = LiftAt(firstIndex + track.Count);
+        track.Add(new Sample { Lift = lift, Heading = h, X = p.X + Math.Sin(h) * Step, Z = p.Z + Math.Cos(h) * Step, Y = Height(s) + lift });
       }
       return track[(int)(i - firstIndex)];
     }
@@ -67,7 +68,8 @@ namespace RetroVis
     {
       if (!started) { started = true; carS = 50; }
       sparks.Clear(); embers.Clear(); meteors.Clear(); blimps.Clear(); blimpTimer = 1f; ropeInit = false; turbo = turboHold = turboCool = pop = 0; energySlow = 0;
-      foreach (var l in marks) l.Clear(); foreach (var l in streaks) l.Clear(); foreach (var l in heads) l.Clear(); foreach (var l in smokeTr) l.Clear(); planes.Clear();
+      gulls.Clear(); whale = null; boats.Clear(); boatTimer = 0; boltAge = 9;
+      foreach (var l in marks) l.Clear(); foreach (var l in streaks) l.Clear(); foreach (var l in heads) l.Clear(); foreach (var l in smokeTr) l.Clear(); planes.Clear(); puffs.Clear(); trucks.Clear(); ClearCity(); ClearDesert();
     }
 
     int Neon(float k, float v = 1f) => Surface.Hsv(hue + k, Preset == 2 ? 0.55f : 0.85f, Math.Max(0, Math.Min(1, v)));
@@ -83,10 +85,15 @@ namespace RetroVis
       for (int i = 0; i < n; i++) { v += (stiff * (target - x) - damp * v) * h; x += v * h; }
     }
 
-    Surface r3Surface;
+    public override bool Sharp => true;
+    public override void Resized(Surface s) { meteors.Clear(); }           // everything else lives in the 3D world and carries on
+    float Dot => surface.H / 270f;                                       // glow sizes are given for a 270-line picture
+
+    Surface surface;
+    Surface r3Surface { get { r3.Flush(); return surface; } }               // for painting straight onto the picture: finishes queued 3D first
     public override void Render(Surface s, AudioData a, float dt)
     {
-      r3Surface = s;
+      surface = s;
       int W = s.W, H = s.H;
       a.Bands(bands, 45, 12000);
       for (int i = 0; i < bands.Length; i++) smooth[i] += (bands[i] - smooth[i]) * Math.Min(1f, dt * (bands[i] > smooth[i] ? 18f : 4f));
@@ -116,7 +123,7 @@ namespace RetroVis
       speedNow = speed;
       carS += speed * dt;
       At((long)((carS + ViewDist) / Step) + 2);
-      while (track.Count > 2 && firstIndex < (long)(carS / Step) - 20) { track.RemoveAt(0); firstIndex++; }
+      while (track.Count > 2 && firstIndex < (long)(carS / Step) - 130) { track.RemoveAt(0); firstIndex++; }
       { var o = At((long)(carS / Step)); originX = o.X; originZ = o.Z; }
       Pose(carS, out V3 roadPos, out float heading);
 
@@ -134,6 +141,9 @@ namespace RetroVis
       // squat on the beat
       // slide to the outside of the bend
       float wantLat = Clamp(-k * 2.4f * (0.6f + 0.7f * energy), -4f, 4f) * playing;
+      UpdateTrucks(dt);
+      UpdatePulse(dt);
+      wantLat = AvoidTrucks(wantLat);
       lat += (wantLat - lat) * Math.Min(1f, dt * 1.6f);
 
       var carPos = roadPos + Right(heading) * lat;
@@ -147,7 +157,10 @@ namespace RetroVis
 
       // ---- camera: low, wide, behind and to the outside of the bend, tilted into it ----
       camYaw += WrapAngle(heading - camYaw) * Math.Min(1f, dt * 3.5f);
+      Pose(carS + 2, out V3 fr, out _); Pose(carS - 2, out V3 bk, out _);
+      carPitch += ((fr.Y - bk.Y) / 4f - carPitch) * Math.Min(1f, dt * 10f);
       camY += (carPos.Y - camY) * Math.Min(1f, dt * 4f);
+      camY = Clamp(camY, carPos.Y - 0.35f, carPos.Y + 0.5f);                 // never left behind (or under the road) on a ramp
       // sit off to one side (rear three-quarter view), swinging to the outside of each bend
       float wantSide = Math.Abs(k) > 0.15f ? -Math.Sign(k) * (1.3f + Math.Min(0.7f, Math.Abs(k) * 0.5f)) : (camSide >= 0 ? 1.3f : -1.3f);
       camSide += (wantSide - camSide) * Math.Min(1f, dt * 0.9f);
@@ -155,30 +168,60 @@ namespace RetroVis
       var cf = Fwd(camYaw); var cr = Right(camYaw);
       var basePos = new V3(carPos.X, camY, carPos.Z);
       var cam = basePos - cf * (4.3f + 0.6f * turbo) + cr * camSide + new V3(0, 1.25f, 0);
-      var look = basePos + cf * 5.5f - cr * (camSide * 0.15f) + new V3(0, 0.7f, 0);
+      var look = basePos + cf * 5.5f - cr * (camSide * 0.15f) + new V3(0, 0.7f + carPitch * 4f, 0);
       camPosW = cam;
       r3.Begin(s, cam, look, 0.68f - 0.07f * turbo, camRoll);               // turbo: wider view, camera drops back
+      UpdateScenery(dt, a);
 
       DrawBackground(s, a);
+      r3.Flush();
       UpdateShootingStars(s, dt);
       DrawShootingStars(s);
+      r3.Flush();
       DrawWorld();
+      r3.Flush();
       DrawLampPools();
+      r3.Flush();
       DrawSunReflection(s, a);
+      r3.Flush();
       UpdateTrails(dt);
       DrawTrails();
-      DrawSmokeRibbons(a);
+      r3.Flush();
       UpdatePlanes(dt, carPos, heading);
       DrawPlanes();
+      r3.Flush();
       UpdateBlimps(dt);
       DrawBlimps();
+      r3.Flush();
+      UpdateDolphins(dt);
+      float fogA = r3.FogStart, fogB = r3.FogEnd; r3.FogStart = ViewDist * 0.7f; r3.FogEnd = ViewDist * 2.1f;   // sea life shows through the haze
+      DrawDolphins();
+      DrawWhale();
+      DrawDesert(a, dt);
+      r3.FogStart = ViewDist; r3.FogEnd = ViewDist * 2.8f;                    // boats from further still
+      DrawBoats();
+      r3.FogStart = fogA; r3.FogEnd = fogB;
+      r3.Flush();
+      DrawGulls();
+      r3.Flush();
+      DrawTrucks();
+      r3.Flush();
       DrawCar(s, a, carPos, carYaw);
+      r3.Flush();
+      DrawSmokeRibbons(a);                                                 // depth-tested against the car like everything else
+      r3.Flush();
+      DrawJetSmoke();
+      r3.Flush();
       UpdateSparks(dt);
       DrawTurbo(s, a, dt);
+      r3.Flush();
       UpdateEmbers(dt);
       DrawEmbers(s);
+      r3.Flush();
       UpdateRope(dt, a);
       DrawRope();
+      r3.Flush();
+      r3.Flush();
       DrawCd(s, dt);
     }
 
@@ -374,14 +417,14 @@ namespace RetroVis
       foreach (var ep in ExhaustPos)
       {
         var root = L(ep.X, ep.Y, ep.Z - 0.02f);
-        var tip = L(ep.X, ep.Y + 0.02f, ep.Z - 0.02f - len * 1.6f);
-        if (turbo > 0.02f)
-          for (int k = 0; k <= 10; k++)
+        var tip = L(ep.X, ep.Y + 0.02f, ep.Z - 0.02f - FlameRecess - len * 2.8f);
+        // is the opening itself in view? (tested just outside it, since the flame starts inside)
+        if (turbo > 0.02f && r3.ProjectVisible(L(ep.X, ep.Y, ep.Z - FlameRecess - 0.06f), out _, out _))
+          for (int k = 0; k <= 16; k++)
           {
-            float f = k / 10f;
+            float f = k / 16f;
             var p = root + (tip - root) * f;
             if (!r3.Project(p, out float x, out float y, out float z) || z < 0.3f) continue;
-            if (k == 0 && !r3.ProjectVisible(p, out x, out y)) break;           // exhaust hidden: no flame
             float wr = (0.09f + 0.07f * pop) * (1 - 0.75f * f) * turbo;
             float pr = Math.Max(1.2f, wr * r3.F / z);
             int c;
@@ -408,8 +451,8 @@ namespace RetroVis
         r3.Line(w2, w, Surface.Scale(Surface.Rgb(255, 190, 80), (int)(255 * f)));
       }
       // warm halo round the diffuser
-      if (turbo > 0.05f && Preset != 1 && r3.ProjectVisible(L(0, ExhaustPos[0].Y, ExhaustPos[0].Z - 0.1f), out float hx, out float hy))
-        s.Glow(hx, hy, 10 + 18 * turbo + 14 * pop, Surface.Scale(Surface.Rgb(255, 120, 40), (int)(120 * turbo)));
+      if (turbo > 0.05f && Preset != 1 && r3.ProjectVisible(L(0, ExhaustPos[0].Y, ExhaustPos[0].Z - FlameRecess - 0.1f), out float hx, out float hy))
+        s.Glow(hx, hy, Dot * (10 + 18 * turbo + 14 * pop), Surface.Scale(Surface.Rgb(255, 120, 40), (int)(120 * turbo)));
     }
 
     // ---------------- sky (supports the tilted camera) ----------------
@@ -435,17 +478,19 @@ namespace RetroVis
       r3.SkyPoint(r3.Yaw + 0.4f, 0, out float hx2, out float hy2, force: true);
       hSlope = Math.Abs(hx2 - hx1) > 1e-3f ? (hy2 - hy1) / (hx2 - hx1) : 0;
       float span = H * 0.75f;
-      for (int x = 0; x < W; x++)
+      Raster3D.Rows(0, H, (from, to) =>
       {
-        float hy = HorizonAt(x);
-        for (int y = 0; y < H; y++)
+        for (int y = from; y < to; y++)
         {
-          int c;
-          if (y < hy) { float t = 1 - Math.Min(1, (hy - y) / span); c = Surface.Lerp(skyTop, skyBottom, (int)(t * t * 256)); }
-          else c = fog;
-          s.Px[y * W + x] = c;
+          int row = y * W; float hy = hy1 - hSlope * hx1;
+          for (int x = 0; x < W; x++)
+          {
+            float d = hy + hSlope * x - y;
+            if (d > 0) { float t = 1 - Math.Min(1, d / span); s.Px[row + x] = Surface.Lerp(skyTop, skyBottom, (int)(t * t * 256)); }
+            else s.Px[row + x] = fog;
+          }
         }
-      }
+      });
 
       // stars twinkle with the treble
       if (Preset != 2)
@@ -464,7 +509,7 @@ namespace RetroVis
       int bg = Biome((long)(carS / Step));
       if (bg == City) DrawSkyline(s);
       else if (bg == Vapor) DrawPeaks(s);
-      else s.Line(0, HorizonAt(0), s.W, HorizonAt(s.W), Neon(0.5f, 0.7f));   // open sea: just the horizon
+      else { DrawBolt(s); s.Line(0, HorizonAt(0), s.W, HorizonAt(s.W), Neon(0.5f, 0.7f)); }   // open sea: ships, storms, the horizon
     }
 
     // The sun on the sea: its mirror image broken into wavering horizontal streaks, drawn only on water.
@@ -483,13 +528,11 @@ namespace RetroVis
         float hy = HorizonAt(cx);
         float d = (y - hy) / Math.Max(1f, s.H - hy);                       // 0 at the horizon .. 1 at the bottom
         if (d < 0) continue;
-        // ripples: chunky 3-pixel rows that come and go, each sliding left/right in steps (PS1 style)
-        int yb = y / 3;
-        float row = (float)Math.Sin(yb * 1.4f + Math.Floor(t0 * 8) * 0.9f);
+        // ripples: rows come and go, and each row slides left/right on its own wave
+        float row = (float)Math.Sin(y * 0.55f + t0 * 4.0f) + 0.6f * (float)Math.Sin(y * 0.23f - t0 * 2.3f);
         if (row < -0.5f) continue;
-        float shift = R * 0.25f * (float)Math.Sin(yb * 0.7f + Math.Floor(t0 * 6) * 0.8f) * (0.5f + d);
-        shift = (float)Math.Round(shift / 6f) * 6f;
-        float half = R * (0.8f + 0.4f * d) * (0.6f + 0.4f * (float)Math.Abs(Math.Sin(yb * 0.5f)));
+        float shift = R * (0.22f * (float)Math.Sin(y * 0.13f + t0 * 2.6f) + 0.14f * (float)Math.Sin(y * 0.041f - t0 * 1.7f)) * (0.5f + d);
+        float half = R * (0.85f + 0.5f * d) * (0.55f + 0.45f * (float)Math.Abs(Math.Sin(y * 0.09f + t0)));
         float fade = (1 - d) * Clamp((row + 0.5f) / 0.7f, 0, 1);
         int col = Surface.Scale(Surface.Lerp(bot, top, (int)(Clamp(d * 2.2f, 0, 1) * 256)), (int)(256 * fade));
         if (fade < 0.02f) continue;
@@ -498,7 +541,9 @@ namespace RetroVis
         for (int x = x0; x <= x1; x++)
         {
           if (tag[rowI + x] != 1) continue;
-          px[rowI + x] = Surface.AddSat(px[rowI + x], col);                   // flat, hard-edged streaks
+          float e = 1 - Math.Abs(x - (cx + shift)) / half;                  // soft ends
+          if (((x / 7 + y * 3) & 15) == 0) continue;                          // little gaps in each streak
+          px[rowI + x] = Surface.AddSat(px[rowI + x], Surface.Scale(col, (int)(256 * Math.Min(1f, e * 2.5f))));
         }
       }
     }
@@ -532,6 +577,8 @@ namespace RetroVis
       int top = Preset == 2 ? Surface.Rgb(255, 240, 150) : Surface.Rgb(255, 220, 90);
       int bot = Preset == 2 ? Surface.Rgb(255, 80, 60) : Surface.Rgb(255, 40, 140);
       s.Glow(cx, cy - R * 0.4f, R * 1.6f, Surface.Scale(bot, 45));
+      bool sliced = Biome((long)(carS / Step)) == Vapor;
+      float sliceBass = Clamp(a.BassAtt - 0.5f, 0, 1.5f) + 0.5f * kick;
       int x0 = Math.Max(0, (int)(cx - R)), x1 = Math.Min(s.W - 1, (int)(cx + R)), y0 = Math.Max(0, (int)(cy - R)), y1 = Math.Min(s.H - 1, (int)(cy + R));
       for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++)
@@ -539,8 +586,21 @@ namespace RetroVis
           float dx = x - cx, dy = y - cy;
           if (dx * dx + dy * dy > R * R || y >= HorizonAt(x)) continue;
           float t = 1 - (HorizonAt(x) - y) / R;            // 0 top .. 1 at the horizon
-          float band = (float)Math.Sin(((1 - t) * 9 + a.Time * 0.8f) * Math.PI);
-          if (t > 0.55f && band > 1.6f - t * 1.4f) continue;
+          if (sliced)
+          {
+            // the classic striped sun: slices in the lower half, the gaps opening up with the bass
+            if (t > 0.42f)
+            {
+              float local = (t - 0.42f) / 0.58f * 6f; int k = (int)local; float frac = local - k;
+              float gap = Clamp((0.1f + 0.08f * k) * (0.5f + 1.3f * sliceBass), 0.04f, 0.85f);
+              if (frac > 1 - gap) continue;
+            }
+          }
+          else
+          {
+            float band = (float)Math.Sin(((1 - t) * 9 + a.Time * 0.8f) * Math.PI);
+            if (t > 0.55f && band > 1.6f - t * 1.4f) continue;
+          }
           s.Px[y * s.W + x] = Preset == 1 ? 0 : Surface.Lerp(top, bot, (int)(Clamp(t, 0, 1) * 256));
         }
       if (Preset == 1) s.Ring(cx, cy, R, Neon(0.5f), 64);
@@ -575,10 +635,12 @@ namespace RetroVis
     {
       long i0 = Math.Max(firstIndex, (long)(carS / Step) - 6), i1 = (long)((carS + ViewDist) / Step);
       var down = new V3(0, -0.05f, 0);
+      PrepareDecks(i0 - 120, (long)((carS + ViewDist) / Step) + 130);
       for (long i = i0; i < i1; i++)
       {
         var a = At(i); var b = At(i + 1);
         V3 pa = W3(a), pb = W3(b);
+        V3 downA = down - Up * a.Lift, downB = down - Up * b.Lift;             // the ground stays put where the road climbs
         V3 ra = Right(a.Heading), rb = Right(b.Heading);
         bool stripe = (i / 3 & 1) == 0;
         int shade = stripe ? 256 : 230;
@@ -592,96 +654,163 @@ namespace RetroVis
         }
         RoadColor = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(60, 50, 64) : Surface.Rgb(26, 20, 42);
         float k0 = RoadHalf, k1 = RoadHalf + Rumble;
+        bool junction = InJunction(i); if (junction) rumble = road;
         Quad(pa - ra * k0, pa + ra * k0, pb + rb * k0, pb - rb * k0, road, 0, false);
         Quad(pa - ra * k1, pa - ra * k0, pb - rb * k0, pb - rb * k1, rumble, 0, false);
         Quad(pa + ra * k0, pa + ra * k1, pb + rb * k1, pb + rb * k0, rumble, 0, false);
-        int bio = Biome(i);
+        int bio = SceneryBiome(i);
         bool tunnelHere = InTunnel(i);
         if (bio == Vapor && Preset != 1) grass = Surface.Scale(Preset == 2 ? Surface.Rgb(70, 30, 80) : Surface.Rgb(16, 4, 36), shade);
         if (bio != Coast || tunnelHere)
         {
-          Quad(pa - ra * 90 + down, pa - ra * k1 + down, pb - rb * k1 + down, pb - rb * 90 + down, grass, 0, false);
-          Quad(pa + ra * k1 + down, pa + ra * 90 + down, pb + rb * 90 + down, pb + rb * k1 + down, grass, 0, false);
+          float gw = bio == Vapor ? k1 + 5 : 90;                             // vaporwave: just a verge, VaporTerrain is the ground
+          Quad(pa - ra * gw + downA, pa - ra * k1 + downA, pb - rb * k1 + downB, pb - rb * gw + downB, grass, 0, false);
+          Quad(pa + ra * k1 + downA, pa + ra * gw + downA, pb + rb * gw + downB, pb + rb * k1 + downB, grass, 0, false);
         }
 
         int edge = Neon(0f);
-        r3.Line(pa - ra * k1, pb - rb * k1, edge);
-        r3.Line(pa + ra * k1, pb + rb * k1, edge);
-        if ((i & 3) < 2)
+        if (!junction) { r3.Line(pa - ra * k1, pb - rb * k1, edge); r3.Line(pa + ra * k1, pb + rb * k1, edge); }
+        if ((i & 3) < 2 && !junction)
         {
           var lu = new V3(0, 0.02f, 0); const float lw = 0.16f;
           int lc = Preset == 2 ? Surface.Rgb(240, 220, 160) : Neon(0.5f, 0.8f);
           Quad(pa - ra * lw + lu, pa + ra * lw + lu, pb + rb * lw + lu, pb - rb * lw + lu, lc, 0, false, true);
         }
-        if (i % 6 == 0 && (bio != Coast || tunnelHere))
+        if (i % 6 == 0 && bio != Vapor && (bio != Coast || tunnelHere))
         {
           int gc = Neon(0.66f, Preset == 2 ? 0.35f : 0.55f);
-          r3.Line(pa - ra * 90 + down, pa - ra * k1 + down, gc);
-          r3.Line(pa + ra * k1 + down, pa + ra * 90 + down, gc);
+          r3.Line(pa - ra * 90 + downA, pa - ra * k1 + downA, gc);
+          r3.Line(pa + ra * k1 + downA, pa + ra * 90 + downA, gc);
         }
-        for (int g = 1; g <= 5 && (bio == City || tunnelHere); g++)
+        for (int g = 1; g <= 5 && bio != Vapor && (bio == City || tunnelHere); g++)
         {
           float off = k1 + g * 14;
           int gc = Neon(0.66f + g * 0.02f, Preset == 2 ? 0.3f : 0.45f);
-          r3.Line(pa - ra * off + down, pb - rb * off + down, gc);
-          r3.Line(pa + ra * off + down, pb + rb * off + down, gc);
+          r3.Line(pa - ra * off + downA, pb - rb * off + downB, gc);
+          r3.Line(pa + ra * off + downA, pb + rb * off + downB, gc);
         }
 
         // set pieces: tunnels, overpasses, sign gantries, roadside signs
         bool tunnel = InTunnel(i);
         if (tunnel) TunnelSegment(i, pa, pb, ra, rb);
-        else if (bio == City && i % OverpassEvery == 90 && !NearTunnel(i)) Overpass(pa, ra, Fwd(a.Heading));
-        else if (bio != Coast && i % 140 == 40 && !NearTunnel(i)) Gantry(pa, ra, Fwd(a.Heading));
-        else if (i % 70 == 20 && !NearTunnel(i)) RoadSign(pa, ra, Fwd(a.Heading));
+        else if (bio == City && CitySlot(i) == Crossroad) DrawCrossroad(i, pa, ra, Fwd(a.Heading));
+        else if (bio == City && CitySlot(i) == UnderStreet) StreetBelow(i, pa, ra, Fwd(a.Heading), a.Lift);
+        else if (bio == City ? CitySlot(i) == SignGantry : bio == Vapor && i % 140 == 40 && !NearTunnel(i)) Gantry(pa, ra, Fwd(a.Heading));
+        else if (bio == City && a.Lift < 0.01f && !InSkyway(i) && i % 70 == 20 && !NearTunnel(i) && CityClear(i, 1)) RoadSign(pa, ra, Fwd(a.Heading));   // side signs only in the city
 
-        if (!tunnelHere && bio == Vapor) VaporSegment(i, pa, ra, k1);
-        if (!tunnelHere && bio == Coast) CoastSegment(i, pa, pb, ra, rb, k1);
+        if (!tunnelHere && bio == Vapor) { VaporSegment(i, pa, ra, k1); DesertRoadside(i, pa, ra, Fwd(a.Heading)); }
+        if (!tunnelHere && bio == Coast) { CoastSegment(i, pa, pb, ra, rb, k1); CoastExtras(i, pa, pb, ra, rb, Fwd(a.Heading), k1); }
+        if (!tunnelHere && bio == Vapor && i % 90 == 45 && !NearTunnel(i)) KanaBillboard(i, pa, ra, Fwd(a.Heading), k1);
+
+        if (bio == City) JunctionPaint(i, pa, pb, ra, rb);
+        if (bio == City && a.Lift + b.Lift > 0.02f) FlyoverSegment(i, pa, pb, ra, rb, a.Lift, b.Lift, grass);
+        if (bio == City && !tunnel && InSkyway(i)) SkywaySegment(i, pa, pb, ra, rb);
 
         // roadside buildings, heights from the spectrum
         if (bio == City && i % 4 == 0 && !NearTunnel(i))
           for (int sd = -1; sd <= 1; sd += 2)
           {
             uint hsh = Hash((uint)i * 2u + (uint)(sd + 1));
-            if ((hsh & 3) == 0) continue;
+            if ((hsh & 3) == 0 || !CityClear(i, sd)) continue;
             float dist = RoadHalf + 4 + (hsh >> 8) % 9;
             float w = 4 + (hsh >> 12) % 5, d = 4 + (hsh >> 16) % 6;
             int bi = (int)((hsh >> 20) % (uint)bands.Length);
             float v = Clamp(smooth[bi], 0, 1);
             float h = 3 + ((hsh >> 4) % 6) + 22 * v * v;
-            var c = pa + ra * (sd * (dist + w * 0.5f));
+            if (a.Lift > 1) { h = Math.Min(h, a.Lift + 9 * v + (hsh % 5 == 0 ? 14 : -3)); dist += a.Lift * 1.3f; }   // from the flyover you look out over the roofs
+            var c = pa + ra * (sd * (dist + w * 0.5f)) - Up * a.Lift;
+            if (NearDeck(c.X + originX, c.Z + originZ, Math.Max(w, d) * 0.5f + 2)) continue;   // nothing pokes through a bridge
             Box(c, ra, Fwd(a.Heading), w * 0.5f, d * 0.5f, h, Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(70, 35, 70) : Surface.Rgb(22, 12, 48), Neon(bi / (float)bands.Length * 0.4f, 0.95f));
             long ahead = i - (long)(carS / Step);
             if (ahead < 90) Windows(c, ra, Fwd(a.Heading), w * 0.5f, d * 0.5f, h, sd, hsh, Clamp((90 - ahead) / 30f, 0, 1));
           }
+      }
+      VaporTerrain();
+      DrawDecks(i1);
+      // the expressway stays in view while it curves off behind the car
+      for (long i = Math.Max(firstIndex, i0 - 110); i < i0; i++)
+        if (SceneryBiome(i) == City && InSkyway(i) && Math.Abs(SkywayLat(i)) > 6) { var a = At(i); var b = At(i + 1); SkywaySegment(i, W3(a), W3(b), Right(a.Heading), Right(b.Heading)); }
+      // lighthouses stay lit well after the car has gone past: their beams still reach the road ahead
+      for (long i = Math.Max(firstIndex, i0 - 118); i < i0; i++)
+        if (i % 260 == 130 && SceneryBiome(i) == Coast && !InTunnel(i)) { var a = At(i); CoastLandmarks(i, W3(a), Right(a.Heading), Fwd(a.Heading), RoadHalf + Rumble); }
+      // far cliffs, out to twice the view distance (the coast's skyline)
+      long i2 = (long)((carS + ViewDist * 2) / Step);
+      for (long i = Math.Max(i0, i1); i < i2; i++)
+      {
+        if (SceneryBiome(i) != Coast || InTunnel(i)) continue;
+        var a = At(i); var b = At(i + 1);
+        CliffPart(i, W3(a), W3(b), Right(a.Heading), Right(b.Heading), RoadHalf + Rumble);
+        CoastLandmarks(i, W3(a), Right(a.Heading), Fwd(a.Heading), RoadHalf + Rumble);   // arches etc. load well before they're close
       }
     }
 
     // ---------------- vaporwave: a wireframe landscape that rises and falls with the music ----------------
     static float Hash01(uint x) => (Hash(x) & 0xFFFF) / 65535f;
 
-    float VaporHeight(long i, int k, int sd)
+    // One heightfield on a world-fixed grid, so bends in the road can never lay one piece of ground over
+    // another. Every grid point takes its base height from the road around it and stays flat close to it.
+    const float VCell = 13f;
+    const int VHalf = 18, VN = VHalf * 2 + 1;
+    readonly V3[,] vPos = new V3[VN, VN];
+    readonly bool[,] vOn = new bool[VN, VN];
+    readonly List<V3> vRoad = new List<V3>();
+    readonly List<bool> vRoadOn = new List<bool>();
+
+    void VaporTerrain()
     {
-      if (k == 0) return 0;
-      float ramp = Math.Min(1f, k / 3f);                                       // flat by the road, hills further out
-      float bas = 1.5f + 9f * Hash01((uint)(i / 2) * 31u + (uint)k * 7919u + (uint)(sd + 1) * 104729u);
-      float v = Clamp(smooth[(int)((k * 5 + (i / 4) * 3 + (sd + 1) * 7) % bands.Length)], 0, 1.2f);
-      return ramp * bas * (0.25f + 1.1f * v);
+      // the road as points every 6 m, well past the view distance so nothing shifts as new road appears
+      vRoad.Clear(); vRoadOn.Clear(); vAny = false;
+      bool any = false;
+      long last = (long)((carS + ViewDist * 1.6f) / Step);
+      for (long i = (Math.Max(firstIndex, (long)(carS / Step) - 20) + 2) / 3 * 3; i <= last; i += 3)
+      {
+        bool on = SceneryBiome(i) == Vapor; any |= on;
+        vRoad.Add(W3(At(i))); vRoadOn.Add(on);
+      }
+      if (!any) return;
+      vAny = true;
+
+      long cx = (long)Math.Floor((camPosW.X + originX) / VCell), cz = (long)Math.Floor((camPosW.Z + originZ) / VCell);
+      for (int gx = 0; gx < VN; gx++)
+        for (int gz = 0; gz < VN; gz++)
+        {
+          long wx = cx + gx - VHalf, wz = cz + gz - VHalf;
+          float x = (float)(wx * (double)VCell - originX), z = (float)(wz * (double)VCell - originZ);
+          float best = float.MaxValue, sw = 0, sy = 0; bool on = false;
+          for (int k = 0; k < vRoad.Count; k++)
+          {
+            var r = vRoad[k];
+            float dx = r.X - x, dz = r.Z - z, d2 = dx * dx + dz * dz + 1;
+            if (d2 < best) { best = d2; on = vRoadOn[k]; }
+            float w = 1 / (d2 * d2); sw += w; sy += w * r.Y;
+          }
+          float ramp = Clamp(((float)Math.Sqrt(best) - 26) / 34, 0, 1);         // any cell touching the road is flat
+          uint h = (uint)(int)wx * 7919u + (uint)(int)wz * 104729u;
+          int band = (int)(Hash(h ^ 0x5bd1u) % (uint)bands.Length); float v = Clamp(smooth[band], 0, 1.2f), hop = bandHop[band];
+          // each peak follows its own band, and every bass hit runs outwards from the car as a wave
+          float ox = x - camPosW.X, oz = z - camPosW.Z, wave = PulseAt((float)Math.Sqrt(ox * ox + oz * oz));
+          vPos[gx, gz] = new V3(x, sy / sw - 0.6f + ramp * ((1.5f + 9f * Hash01(h)) * Clamp(0.15f + 0.75f * v + hop + 0.8f * wave, 0.08f, 2.5f) + 5f * wave), z);
+          vGlow[gx, gz] = wave;
+          vOn[gx, gz] = on;
+        }
+
+      int fill = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(60, 24, 72) : Surface.Rgb(14, 4, 32);
+      for (int gx = 0; gx + 1 < VN; gx++)
+        for (int gz = 0; gz + 1 < VN; gz++)
+        {
+          if (!vOn[gx, gz]) continue;
+          var p = vPos[gx, gz];
+          float dx = p.X - camPosW.X, dz = p.Z - camPosW.Z;
+          if (dx * dx + dz * dz > (ViewDist + VCell) * (ViewDist + VCell)) continue;
+          int oc = Neon(0.8f + 0.1f * (float)Math.Sin((cx + gx) * 0.35), Math.Min(1f, 0.5f + 0.6f * vGlow[gx, gz]));
+          Quad(p, vPos[gx + 1, gz], vPos[gx + 1, gz + 1], vPos[gx, gz + 1], fill, oc, false);
+        }
     }
 
     void VaporSegment(long i, V3 pa, V3 ra, float k1)
     {
       if ((i & 1) != 0) return;
       var nb = At(i + 2); V3 pc = W3(nb), rc = Right(nb.Heading);
-      int fill = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(60, 24, 72) : Surface.Rgb(14, 4, 32);
-      for (int sd = -1; sd <= 1; sd += 2)
-        for (int k = 0; k < 7; k++)
-        {
-          float x0 = k1 + 4 + k * 13, x1 = x0 + 13;
-          V3 a0 = pa + ra * (sd * x0) + Up * VaporHeight(i, k, sd), a1 = pa + ra * (sd * x1) + Up * VaporHeight(i, k + 1, sd);
-          V3 b0 = pc + rc * (sd * x0) + Up * VaporHeight(i + 2, k, sd), b1 = pc + rc * (sd * x1) + Up * VaporHeight(i + 2, k + 1, sd);
-          int oc = Neon(0.8f + 0.03f * k, 0.95f);
-          Quad(a0, a1, b1, b0, fill, oc, false);
-        }
       // palm trees along the verge, swaying on the beat
       if (i % 12 == 0)
       {
@@ -720,12 +849,29 @@ namespace RetroVis
       return a + (b - a) * t;
     }
 
+    // Cliff height: rocky base shape, swelling and settling with the spectrum (smoothly along the road).
+    float CliffHeight(long i)
+    {
+      float bas = 16 + 22 * Noise1(i / 7.0, 11u);
+      double b = i / 5.0; int b0 = (int)(b % bands.Length); float f = (float)(b - Math.Floor(b));
+      float v = Clamp(smooth[b0] + (smooth[(b0 + 1) % bands.Length] - smooth[b0]) * f, 0, 1.2f);
+      return bas * (0.6f + 0.75f * v);
+    }
+
     void CoastSegment(long i, V3 pa, V3 pb, V3 ra, V3 rb, float k1)
+    {
+      CliffPart(i, pa, pb, ra, rb, k1);
+      SeaPart(i, pa, pb, ra, rb, k1);
+    }
+
+    void CliffPart(long i, V3 pa, V3 pb, V3 ra, V3 rb, float k1)
     {
       int cs = CliffSide(i);
       bool outline = Preset == 1;
+      // cliffs are big: let them show through the haze from twice as far
+      float fs = r3.FogStart, fe = r3.FogEnd; r3.FogStart = ViewDist * 0.6f; r3.FogEnd = ViewDist * 2.2f;
       // cliff: a rocky face rising from the verge, then the top running back inland
-      float h0 = 16 + 22 * Noise1(i / 7.0, 11u), h1 = 16 + 22 * Noise1((i + 1) / 7.0, 11u);
+      float h0 = CliffHeight(i), h1 = CliffHeight(i + 1);
       float j0 = 2.5f * Noise1(i / 2.0, 23u), j1 = 2.5f * Noise1((i + 1) / 2.0, 23u);
       float[] px = { k1 + 0.8f, k1 + 2.0f, k1 + 4.5f, k1 + 7.5f, 90 };
       float[] py = { 0, 0.35f, 0.7f, 1f, 1.15f };
@@ -739,6 +885,14 @@ namespace RetroVis
         Quad(a0, a1, b1, b0, Surface.Scale(rock, 220 + 12 * k), oc, true);
       }
       r3.Line(pa + ra * (cs * (px[3] + j0)) + Up * h0, pb + rb * (cs * (px[3] + j1)) + Up * h1, Neon(0.08f, 0.8f));   // cliff top edge
+      r3.FogStart = fs; r3.FogEnd = fe;
+    }
+
+    void SeaPart(long i, V3 pa, V3 pb, V3 ra, V3 rb, float k1)
+    {
+      int cs = CliffSide(i);
+      bool outline = Preset == 1;
+      int rock = outline ? 0 : Preset == 2 ? Surface.Rgb(130, 85, 95) : Surface.Rgb(78, 58, 104);
 
       // sea side: a guard rail, the drop, and the water
       int ss = -cs;
@@ -1064,6 +1218,7 @@ namespace RetroVis
       return tex.Px[y * tex.W + x];
     }
 
+    const float FlameRecess = 0.3f;                     // flames start this far inside the diffuser openings
     static void FindLightsAndExhaust(Model3D m)
     {
       float len = m.Max.Z - m.Min.Z;
@@ -1088,8 +1243,9 @@ namespace RetroVis
       if (ExhaustTris >= 4)
       {
         float mid = (exLo + exHi) * 0.5f, half = (exHi - exLo) * 0.5f, y = (exYLo + exYHi) * 0.5f;
-        ExhaustPos[0] = new V3(mid - half * 0.45f, y, exZ);
-        ExhaustPos[1] = new V3(mid + half * 0.45f, y, exZ);
+        // the two outer openings of the diffuser, either side of its centre strakes
+        ExhaustPos[0] = new V3(mid - half * 0.6f, y, exZ + FlameRecess);
+        ExhaustPos[1] = new V3(mid + half * 0.6f, y, exZ + FlameRecess);
       }
     }
     public static string LightInfo() => $"tail tris {TailTris}: L ({TailPos[0].X:F2},{TailPos[0].Y:F2},{TailPos[0].Z:F2}) R ({TailPos[1].X:F2},{TailPos[1].Y:F2},{TailPos[1].Z:F2}); exhaust tris {ExhaustTris}: ({ExhaustPos[0].X:F2},{ExhaustPos[0].Y:F2},{ExhaustPos[0].Z:F2}) / ({ExhaustPos[1].X:F2},{ExhaustPos[1].Y:F2},{ExhaustPos[1].Z:F2})";
@@ -1298,7 +1454,7 @@ namespace RetroVis
 
     void DrawCar(Surface s, AudioData a, V3 pos, float yaw)
     {
-      carP = pos; carR = Right(yaw); carF = Fwd(yaw);
+      carP = pos; carR = Right(yaw); carF = Fwd(yaw) + Up * carPitch;
       var model = CarModel();
       if (model != null) { DrawModelCar(model); return; }
       int body = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(30, 140, 190) : Surface.Rgb(200, 30, 90);
@@ -1339,7 +1495,7 @@ namespace RetroVis
     }
 
     // ---------------- set pieces ----------------
-    const int TunnelEvery = 650, TunnelStart = 320, TunnelLen = 80, OverpassEvery = 230;
+    const int TunnelEvery = 650, TunnelStart = 320, TunnelLen = 80;
 
     // Areas: each tunnel leads somewhere new (the switch happens out of sight, halfway through it).
     const int City = 0, Vapor = 1, Coast = 2;
@@ -1348,6 +1504,16 @@ namespace RetroVis
     static readonly int forcedArea = int.TryParse(Environment.GetEnvironmentVariable("ND_AREA"), out int fa) ? fa : -1;
     static long Zone(long i) => (i + TunnelEvery - TunnelStart - TunnelLen / 2) / TunnelEvery;
     int Biome(long i) => BiomeOfZone(Zone(i));
+    // What to build at segment i: the next area only shows once the car is inside the tunnel leading there,
+    // so its scenery (tall cliffs especially) never peeks over the tunnel from outside.
+    int SceneryBiome(long i)
+    {
+      long car = (long)(carS / Step), zc = Zone(car), zi = Zone(i);
+      if (zi <= zc) return BiomeOfZone(zi);
+      long m = car % TunnelEvery;
+      bool inTunnelToNext = zi == zc + 1 && m >= TunnelStart && m < TunnelStart + TunnelLen;
+      return inTunnelToNext ? BiomeOfZone(zi) : BiomeOfZone(zc);
+    }
     int BiomeOfZone(long z)
     {
       if (z <= 0) return City;
@@ -1385,22 +1551,6 @@ namespace RetroVis
     }
 
     int Concrete => Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(95, 70, 85) : Surface.Rgb(40, 30, 64);
-
-    void Overpass(V3 pa, V3 r, V3 f)
-    {
-      const float y = 7.2f;
-      int o = Neon(0.75f);
-      Box6(pa + Up * y, r, f, 80, 3.2f, 1.3f, Concrete, o);                       // deck across the road
-      foreach (float side in new[] { -1f, 1f })
-        Box6(pa + r * (side * (RoadHalf + Rumble + 2.2f)), r, f, 0.7f, 1.2f, y, Concrete, Surface.Scale(o, 170));
-      // railings and a light strip under the deck
-      r3.Line(pa - r * 80 + Up * (y + 2.2f) - f * 3.2f, pa + r * 80 + Up * (y + 2.2f) - f * 3.2f, Neon(0.8f, 0.8f));
-      r3.Line(pa - r * 80 + Up * (y + 2.2f) + f * 3.2f, pa + r * 80 + Up * (y + 2.2f) + f * 3.2f, Neon(0.8f, 0.8f));
-      float pulse = 0.5f + 0.5f * Clamp(smooth[2] * 1.4f, 0, 1);
-      Quad(pa - r * (RoadHalf + 1) + Up * (y - 0.02f) - f * 0.3f, pa + r * (RoadHalf + 1) + Up * (y - 0.02f) - f * 0.3f,
-           pa + r * (RoadHalf + 1) + Up * (y - 0.02f) + f * 0.3f, pa - r * (RoadHalf + 1) + Up * (y - 0.02f) + f * 0.3f,
-           Neon(0.1f, pulse), 0, false, true);
-    }
 
     const int LampEvery = 6;                              // a ceiling light every 12 m
     struct LampPool { public V3 At, Fw, Rt; public float Wx, H; }
@@ -1620,6 +1770,107 @@ namespace RetroVis
     }
 
     // ---------------- blimps: drift high over the city with the song's time on an LED screen ----------------
+    // ---------------- dolphins: pods leaping out of the sea on the coast ----------------
+    sealed class Dolphin { public double S; public float Lat, Speed, T, Jump, Gap, Height, Delay; public int JumpsLeft; public bool Up; }
+    sealed class Splash { public V3 P; public float Age, Big = 1; }
+    readonly List<Dolphin> dolphins = new List<Dolphin>();
+    readonly List<Splash> splashes = new List<Splash>();
+    float dolphinTimer = 2f;
+    static readonly bool manyDolphins = Environment.GetEnvironmentVariable("ND_DOLPHINS") == "1";   // test hook
+
+    void UpdateDolphins(float dt)
+    {
+      dolphinTimer -= dt;
+      if (dolphinTimer <= 0)
+      {
+        dolphinTimer = manyDolphins ? 0.8f : 10f + (float)rnd.NextDouble() * 9f;
+        double at = carS + 55 + rnd.NextDouble() * 50;
+        long si = (long)(at / Step);
+        if (SceneryBiome(si) == Coast && !InTunnel(si) && dolphins.Count < (manyDolphins ? 30 : 5))
+        {
+          int ss = -CliffSide(si);
+          float outDist = 24 + (float)rnd.NextDouble() * 13;                    // nearer in, the road's edge hides the water
+          float sp = speedNow * (0.62f + 0.2f * (float)rnd.NextDouble());       // racing the car, and slowly losing
+          int n = 3 + rnd.Next(3);
+          for (int k = 0; k < n; k++)
+            dolphins.Add(new Dolphin
+            {
+              S = at + (rnd.NextDouble() - 0.5) * 14, Lat = ss * (outDist + (float)(rnd.NextDouble() - 0.5) * 9), Speed = sp,
+              Delay = k * (0.15f + 0.2f * (float)rnd.NextDouble()), Jump = 1.3f + 0.25f * (float)rnd.NextDouble(),
+              Gap = 0.3f + 0.3f * (float)rnd.NextDouble(), JumpsLeft = 5 + rnd.Next(3)
+            });
+        }
+      }
+      for (int i = dolphins.Count - 1; i >= 0; i--)
+      {
+        var d = dolphins[i];
+        d.S += d.Speed * dt;
+        if (d.Delay > 0) { d.Delay -= dt; continue; }
+        d.T += dt;
+        if (!d.Up && d.T >= d.Gap)
+        {
+          if (d.JumpsLeft-- <= 0) { dolphins.RemoveAt(i); continue; }
+          d.Up = true; d.T = 0; d.Height = 8f + 6f * Clamp(energy, 0, 1);        // louder music, bigger leaps
+          splashes.Add(new Splash { P = World(DolphinAt(d, 0.04f)) });
+        }
+        else if (d.Up && d.T >= d.Jump) { d.Up = false; d.T = 0; splashes.Add(new Splash { P = World(DolphinAt(d, 0.96f)) }); }
+        if (d.S < carS - 30 || !CoastHere((long)(d.S / Step) + 8)) dolphins.RemoveAt(i);
+      }
+      for (int i = splashes.Count - 1; i >= 0; i--) { splashes[i].Age += dt; if (splashes[i].Age > 0.7f * (float)Math.Sqrt(splashes[i].Big)) splashes.RemoveAt(i); }
+    }
+
+    // Body centre at fraction u of the current leap (the arc starts and ends a little under the surface).
+    V3 DolphinAt(Dolphin d, float u)
+    {
+      Pose(Math.Max(carS - 60, d.S + (u - (d.Up ? d.T / d.Jump : 1)) * d.Speed * d.Jump), out V3 p, out float hd);
+      var c = p + Right(hd) * d.Lat;
+      return new V3(c.X, SeaY - 1.6f + (d.Height + 1.6f) * (float)Math.Sin(Math.PI * u), c.Z);
+    }
+    V3 World(V3 p) => new V3(p.X + (float)originX, p.Y, p.Z + (float)originZ);
+
+    static readonly float[] DolT = { -1.3f, -1.0f, -0.55f, -0.05f, 0.45f, 0.85f, 1.15f };
+    static readonly float[] DolR = { 0.05f, 0.13f, 0.27f, 0.33f, 0.28f, 0.15f, 0.07f };
+    readonly V3[,] dolRing = new V3[7, 6];
+
+    void DrawDolphins()
+    {
+      if (dolphins.Count == 0 && splashes.Count == 0) return;
+      bool outline = Preset == 1;
+      int body = outline ? 0 : Preset == 2 ? Surface.Rgb(165, 140, 175) : Surface.Rgb(120, 146, 205);
+      int belly = outline ? 0 : Preset == 2 ? Surface.Rgb(235, 205, 210) : Surface.Rgb(190, 205, 235);
+      int edge = outline ? Neon(0.55f, 1f) : 0;
+      foreach (var d in dolphins)
+      {
+        if (!d.Up || d.Delay > 0) continue;
+        float u = d.T / d.Jump;
+        var c = DolphinAt(d, u);
+        float slope = (d.Height + 1.6f) * (float)Math.PI * (float)Math.Cos(Math.PI * u) / (d.Speed * 0.6f * d.Jump);   // steeper than the real path: reads better
+        float pitch = (float)Math.Atan(slope);
+        Pose(Math.Max(carS - 60, d.S), out _, out float dh); dh += Math.Sign(d.Lat) * 0.55f; var hf = Fwd(dh); var r = Right(dh);      // angled a little out to sea: shows their flanks
+        var f = hf * (float)Math.Cos(pitch) + Up * (float)Math.Sin(pitch);
+        var up = V3.Cross(f, r).Norm(); if (up.Y < 0) up = up * -1;
+        DrawCetacean(c, f, r, up, 2.7f, body, belly, edge, 1f);
+      }
+      // splashes: a spreading ring and a few drops thrown up
+      foreach (var sp in splashes)
+      {
+        float k = sp.Age / (0.7f * (float)Math.Sqrt(sp.Big));
+        int col = Surface.Scale(Preset == 2 ? Surface.Rgb(255, 225, 200) : Surface.Rgb(200, 230, 255), (int)(255 * (1 - k)));
+        if (k >= 1) continue;
+        float rad = (0.4f + 2.2f * k) * sp.Big;
+        var p0 = new V3(sp.P.X - (float)originX, SeaY + 0.05f, sp.P.Z - (float)originZ);
+        for (int j = 0; j < 10; j++)
+        {
+          double a0 = j * Math.PI / 5, a1 = (j + 0.7) * Math.PI / 5;
+          r3.Line(p0 + new V3((float)Math.Cos(a0) * rad, 0, (float)Math.Sin(a0) * rad), p0 + new V3((float)Math.Cos(a1) * rad, 0, (float)Math.Sin(a1) * rad), col);
+          float h = 2.2f * sp.Big * k * (1 - k) * 4 * (0.6f + 0.4f * Hash01((uint)j * 31u + (uint)(sp.P.X * 10)));
+          var dropDir = new V3((float)Math.Cos(a0 + 0.3), 0, (float)Math.Sin(a0 + 0.3));
+          var dp = p0 + dropDir * (rad * 0.6f) + Up * h;
+          r3.Line(dp, dp + Up * (0.25f * sp.Big), col);
+        }
+      }
+    }
+
     sealed class Blimp { public double X, Z; public float Y, Heading, Age; }
     readonly List<Blimp> blimps = new List<Blimp>();
     float blimpTimer = 1f;
@@ -1628,10 +1879,10 @@ namespace RetroVis
     void UpdateBlimps(float dt)
     {
       blimpTimer -= dt;
-      if (blimpTimer <= 0 && blimps.Count < 2)
+      if (blimpTimer <= 0 && blimps.Count < 3)
       {
         blimpTimer = 14f + (float)rnd.NextDouble() * 10f;
-        double at = carS + 330 + rnd.NextDouble() * 80;
+        double at = carS + 950 + rnd.NextDouble() * 150;                    // far out: they loom in from the horizon
         Pose(at, out V3 p, out float hd);
         float side = rnd.Next(2) == 0 ? -1 : 1;
         var bp = p + Right(hd) * (side * (55 + (float)rnd.NextDouble() * 30));
@@ -1690,7 +1941,7 @@ namespace RetroVis
     {
       // big and bright: they show through the haze from much further away than the street
       float fs = r3.FogStart, fe = r3.FogEnd; r3.FogStart = ViewDist * 0.8f; r3.FogEnd = ViewDist * 2.5f;
-      float bs = ViewDist * 0.8f, be = ViewDist * 2.5f;
+      float bs = ViewDist * 1.6f, be = ViewDist * 6f;                        // still clear 1 km out
       try { foreach (var b in blimps) { r3.FogStart = bs; r3.FogEnd = be; DrawBlimp(b); } } finally { r3.FogStart = fs; r3.FogEnd = fe; }
     }
 
@@ -1738,24 +1989,35 @@ namespace RetroVis
       }
     }
 
-    // ---------------- stylised tyre smoke: continuous halftone ribbons ----------------
-    struct SmokePt { public double X, Z; public float Y, Age, OX, OZ; public bool On; }
+    // ---------------- tyre smoke: solid 3D sawtooth wedges on the road, growing away from the tyre ----------------
+    struct SmokePt { public double X, Z, Odo; public float Y, Age, OX, OZ, Big; public bool On; }   // Big: spike scale (outer wheel in a hard turn); Odo: distance the tyre had travelled
     readonly List<SmokePt>[] smokeTr = { new List<SmokePt>(), new List<SmokePt>() };
-    const float SmokeLife = 1.5f;
+    const float SmokeLife = 3f;                         // twice as long a trail
+    readonly V3[] smokeWheel = new V3[2]; readonly bool[] smokeLive = new bool[2]; readonly double[] smokeOdo = new double[2];
+
+    // The wheel on the outside of the slide throws bigger spikes the harder the car turns; the inner one a bit smaller.
+    float SpikeScale(int w)
+    {
+      float k = Clamp(Math.Abs(drift) / 0.62f, 0, 1);
+      bool outer = (w == 0 ? -1 : 1) == -Math.Sign(drift);
+      return outer ? 1 + 0.45f * k : 1 - 0.15f * k;
+    }
 
     void AddSmoke(int w, V3 p, bool on)
     {
       var list = smokeTr[w];
+      smokeWheel[w] = p; smokeLive[w] = on;
       double X = p.X + originX, Z = p.Z + originZ;
       if (list.Count > 0)
       {
         var last = list[list.Count - 1];
         double dx = X - last.X, dz = Z - last.Z;
-        if (dx * dx + dz * dz < 0.16) return;
+        if (dx * dx + dz * dz < 0.12) return;                        // a tooth every ~0.35 m
         if (!on && !last.On) return;
       }
       var outDir = carR * (-Math.Sign(drift == 0 ? 1 : drift));     // blows to the outside of the drift
-      list.Add(new SmokePt { X = X, Z = Z, Y = p.Y + 0.15f, OX = outDir.X, OZ = outDir.Z, On = on });
+      double odo = list.Count > 0 ? list[list.Count - 1].Odo + Math.Sqrt((X - list[list.Count - 1].X) * (X - list[list.Count - 1].X) + (Z - list[list.Count - 1].Z) * (Z - list[list.Count - 1].Z)) : smokeOdo[w];
+      list.Add(new SmokePt { X = X, Z = Z, Odo = odo, Y = p.Y + 0.01f, OX = outDir.X, OZ = outDir.Z, On = on, Big = SpikeScale(w) });
       if (list.Count > 400) list.RemoveAt(0);
     }
 
@@ -1763,7 +2025,7 @@ namespace RetroVis
     {
       foreach (var list in smokeTr)
       {
-        for (int i = 0; i < list.Count; i++) { var p = list[i]; p.Age += dt; p.Y += dt * (0.5f + p.Age * 0.8f); list[i] = p; }
+        for (int i = 0; i < list.Count; i++) { var p = list[i]; p.Age += dt; list[i] = p; }      // stays on the road
         int drop = 0; while (drop < list.Count && list[drop].Age > SmokeLife) drop++;
         if (drop > 0) list.RemoveRange(0, drop);
       }
@@ -1771,168 +2033,110 @@ namespace RetroVis
 
     readonly float[] rx = new float[4], ry = new float[4];
 
+
+    readonly List<V3> sawPos = new List<V3>(); readonly List<double> sawOdo = new List<double>();
+    readonly List<float> sawAge = new List<float>(), sawBig = new List<float>(); readonly List<bool> sawOn = new List<bool>();
+    const float ToothLen = 0.4f;                                         // teeth evenly spaced along the trail
+
     void DrawSmokeRibbons(AudioData a)
     {
       int edge, core;
       switch (Preset)
       {
-        case 1: edge = Neon(0.33f, 0.55f); core = Neon(0.33f, 1f); break;
-        case 2: edge = Surface.Rgb(200, 165, 175); core = Surface.Rgb(255, 245, 240); break;
-        default: edge = Surface.Rgb(130, 105, 190); core = Surface.Rgb(232, 222, 255); break;
+        case 1: edge = Neon(0.33f, 1f); core = 0; break;                         // black wedges, neon edges
+        case 2: edge = Surface.Rgb(150, 95, 120); core = Surface.Rgb(250, 228, 222); break;
+        default: edge = Surface.Rgb(110, 85, 190); core = Surface.Rgb(225, 216, 255); break;
       }
-      foreach (var list in smokeTr)
+      for (int w = 0; w < 2; w++)
       {
-        for (int i = list.Count - 1; i > 0; i--)
+        var list = smokeTr[w];
+        if (list.Count == 0) continue;
+        // polyline from the tyre backwards, each point tagged with the tyre's odometer reading there
+        sawPos.Clear(); sawOdo.Clear(); sawAge.Clear(); sawBig.Clear(); sawOn.Clear();
+        var last = list[list.Count - 1];
+        var lw = SmokeWorld(last); var dw = smokeWheel[w] - lw; dw.Y = 0;
+        double wheelOdo = last.Odo + dw.Length();
+        smokeOdo[w] = wheelOdo;
+        sawPos.Add(smokeWheel[w]); sawOdo.Add(wheelOdo); sawAge.Add(0); sawBig.Add(SpikeScale(w)); sawOn.Add(smokeLive[w]);
+        for (int i = list.Count - 1; i >= 0; i--) { sawPos.Add(SmokeWorld(list[i])); sawOdo.Add(list[i].Odo); sawAge.Add(list[i].Age); sawBig.Add(list[i].Big); sawOn.Add(list[i].On); }
+        // teeth sit at fixed odometer marks, so each keeps its own random shape from frame to frame
+        int seg = 0;
+        long k = (long)Math.Floor(wheelOdo / ToothLen) - 1;
+        double oldest = sawOdo[sawOdo.Count - 1];
+        while (k * ToothLen >= oldest)
         {
-          var p0 = list[i - 1]; var p1 = list[i];
-          if (!p0.On || !p1.On) continue;
-          float s0 = 0.6f * p0.Age * p0.Age, s1 = 0.6f * p1.Age * p1.Age;      // drift outward over time
-          V3 w0 = new V3((float)(p0.X - originX + p0.OX * s0), p0.Y, (float)(p0.Z - originZ + p0.OZ * s0));
-          V3 w1 = new V3((float)(p1.X - originX + p1.OX * s1), p1.Y, (float)(p1.Z - originZ + p1.OZ * s1));
-          if (!r3.Project(w0, out float x0, out float y0, out float z0) || !r3.Project(w1, out float x1, out float y1, out float z1)) continue;
-          float wd0 = (0.22f + p0.Age * 1.1f) * r3.F / z0, wd1 = (0.22f + p1.Age * 1.1f) * r3.F / z1;
-          float dx = x1 - x0, dy = y1 - y0, len = (float)Math.Sqrt(dx * dx + dy * dy);
-          if (len < 0.01f) continue;
-          float nx = -dy / len, ny = dx / len;
-          float life = 1 - p1.Age / SmokeLife;
-          // scrolling bands make it read as a moving, textured strip
-          float band = 0.75f + 0.25f * (float)Math.Sin(i * 0.9f - a.Time * 9f);
-          float iz = 0.5f * (1 / z0 + 1 / z1);
-          for (int layer = 0; layer < 2; layer++)
-          {
-            float k = layer == 0 ? 1f : 0.5f;
-            rx[0] = x0 - nx * wd0 * k; ry[0] = y0 - ny * wd0 * k;
-            rx[1] = x0 + nx * wd0 * k; ry[1] = y0 + ny * wd0 * k;
-            rx[2] = x1 + nx * wd1 * k; ry[2] = y1 + ny * wd1 * k;
-            rx[3] = x1 - nx * wd1 * k; ry[3] = y1 - ny * wd1 * k;
-            float alpha = (layer == 0 ? 0.55f : 0.85f) * life * band;
-            r3.DitherQuad(rx, ry, iz, layer == 0 ? edge : core, alpha);
-          }
+          double o1 = (k + 1) * ToothLen, o0 = k * ToothLen;          // o1 nearer the tyre
+          if (!SawAt(o1, ref seg, out V3 pn, out _, out _, out bool on1)) break;
+          int seg2 = seg;
+          if (!SawAt(o0, ref seg2, out V3 pf, out float ageF, out float bigF, out bool on0)) break;
+          if (on1 && on0) DrawTooth(pn, pf, (float)(wheelOdo - o1), (float)(wheelOdo - o0), ageF, bigF, (uint)k * 2654435761u + (uint)w * 40503u, core, edge);
+          k--;
         }
       }
     }
 
-    // ---------------- planes ----------------
-    sealed class Plane { public double X, Z; public float Y, Heading, Speed, Age, Blink, Bank, SplitAt, Turn, Climb; public readonly List<TrailPt> Trail = new List<TrailPt>(); }
-    readonly List<Plane> planes = new List<Plane>();
-    const float PlaneFadeAt = 10f, PlaneFadeLen = 6f;                       // fade into a light, then the light fades
-    float planeTimer = 1f, speedNow = 40f;
-
-    void UpdatePlanes(float dt, V3 carPos, float heading)
+    // Position on the trail polyline at a given odometer reading (searching from segment 'seg' backwards in time).
+    bool SawAt(double odo, ref int seg, out V3 pos, out float age, out float big, out bool on)
     {
-      planeTimer -= dt;
-      // A pack in V formation flies straight over the car from behind, then breaks: the leader
-      // pulls up, the wingmen bank away left and right one after another.
-      if (planeTimer <= 0 && planes.Count == 0)
-      {
-        planeTimer = 7f + (float)rnd.NextDouble() * 6f;
-        int n = 3 + rnd.Next(3);
-        // aim down the stretch of road ahead (chord to a point ~140 units on), not the current heading
-        Pose(carS + 140, out V3 ahead, out _);
-        var dir = new V3(ahead.X - carPos.X, 0, ahead.Z - carPos.Z).Norm();
-        float aim = (float)Math.Atan2(dir.X, dir.Z);
-        var f = Fwd(aim); var r = Right(aim);
-        float alt = 36 + (float)rnd.NextDouble() * 6, speed = speedNow + 26 + (float)rnd.NextDouble() * 12;
-        float split = 2.6f + (float)rnd.NextDouble() * 0.6f;
-        for (int k = 0; k < n; k++)
-        {
-          int rank = (k + 1) / 2, side = k == 0 ? 0 : (k % 2 == 1 ? -1 : 1);
-          var start = carPos - f * (32 + rank * 7) + r * (side * rank * 6.5f);
-          planes.Add(new Plane
-          {
-            X = start.X + originX, Z = start.Z + originZ, Y = carPos.Y + alt + rank * 0.6f,
-            Heading = aim, Speed = speed, Blink = (float)rnd.NextDouble(),
-            SplitAt = split + rank * 0.35f,                                   // outer jets break later
-            Turn = side == 0 ? 0 : side * (0.55f + 0.2f * rank),              // rad/s
-            Climb = side == 0 ? 9f : 4f + rank * 1.5f,
-          });
-        }
-      }
-      for (int i = planes.Count - 1; i >= 0; i--)
-      {
-        var p = planes[i];
-        p.Age += dt; p.Blink += dt;
-        float wantBank = 0;
-        if (p.Age > p.SplitAt)
-        {
-          float t = Math.Min(1f, (p.Age - p.SplitAt) * 1.5f);
-          p.Heading += p.Turn * t * dt;
-          p.Y += p.Climb * t * dt;
-          wantBank = Math.Sign(p.Turn) * 0.85f * t;
-        }
-        p.Bank += (wantBank - p.Bank) * Math.Min(1f, dt * 4f);
-        p.X += Math.Sin(p.Heading) * p.Speed * dt; p.Z += Math.Cos(p.Heading) * p.Speed * dt;
-        Age(p.Trail, dt, 1.8f);
-        var tail = new TrailPt { X = p.X - Math.Sin(p.Heading) * 3.5, Z = p.Z - Math.Cos(p.Heading) * 3.5, Y = p.Y };
-        bool fading = p.Age > PlaneFadeAt + PlaneFadeLen * 0.5f;            // the contrail stops halfway through the fade
-        if (!fading && (p.Trail.Count == 0 || Math.Abs(p.Trail[p.Trail.Count - 1].X - tail.X) + Math.Abs(p.Trail[p.Trail.Count - 1].Z - tail.Z) > 1.5)) p.Trail.Add(tail);
-        if (p.Age > PlaneFadeAt + PlaneFadeLen && p.Trail.Count == 0) planes.RemoveAt(i);
-      }
+      pos = default; age = 0; big = 1; on = false;
+      while (seg < sawPos.Count - 1 && sawOdo[seg + 1] > odo) seg++;
+      if (seg >= sawPos.Count - 1) return false;
+      double oa = sawOdo[seg], ob = sawOdo[seg + 1];
+      float t = oa - ob > 1e-6 ? (float)((oa - odo) / (oa - ob)) : 0;
+      t = Clamp(t, 0, 1);
+      pos = sawPos[seg] + (sawPos[seg + 1] - sawPos[seg]) * t;
+      age = sawAge[seg] + (sawAge[seg + 1] - sawAge[seg]) * t;
+      big = sawBig[seg] + (sawBig[seg + 1] - sawBig[seg]) * t;
+      var ab = sawPos[seg + 1] - sawPos[seg]; ab.Y = 0;
+      on = sawOn[seg] && sawOn[seg + 1] && ab.Length() < 4f;
+      return true;
     }
 
-    void DrawPlanes()
+    readonly V3[] tooth = new V3[4];
+
+    readonly float[] tpx = new float[6], tpy = new float[6], tpz = new float[6];
+
+    // One spike on the road, drawn flat in a single colour (no shading): low at the tyre end, rising to a
+    // peak that leans a random way, then a sheer drop. Keeps growing all its life, then dissolves away.
+    void DrawTooth(V3 pn, V3 wo, float d0, float d1, float age, float big, uint seed, int core, int edge)
     {
-      int body = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(90, 80, 100) : Surface.Rgb(46, 44, 70);
-      int sky = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(70, 35, 85) : Surface.Rgb(22, 10, 48);
-      foreach (var p in planes)
-      {
-        float ft = Clamp((p.Age - PlaneFadeAt) / PlaneFadeLen, 0, 1);
-        float vis = 1 - Clamp(ft / 0.55f, 0, 1);                                   // the jet itself is gone a little past halfway
-        vis = vis * vis * (3 - 2 * vis);
-        float glow = ft < 0.4f ? ft / 0.4f : 1 - (ft - 0.4f) / 0.6f;               // a light swells as it goes, then dims away
-        glow = glow * glow * (3 - 2 * glow);
-        int Fd(int col) => Surface.Lerp(sky, col, (int)(vis * 256));
-        var c = new V3((float)(p.X - originX), p.Y, (float)(p.Z - originZ));
-        var f = Fwd(p.Heading); var r0 = Right(p.Heading);
-        float bank = p.Bank;
-        var r = r0 * (float)Math.Cos(bank) + Up * (float)Math.Sin(bank);
-        var upP = Up * (float)Math.Cos(bank) - r0 * (float)Math.Sin(bank);
-        int o = Fd(Neon(0.9f, 1f));
-        const float sc = 1.0f;
-        V3 P(float x, float y, float z) => c + r * (x * sc) + upP * (y * sc) + f * (z * sc);
-        // small fighter: slim fuselage, delta wings, twin canted fins (not fogged, so they read against the sky)
-        int pb = Preset == 1 ? 0 : Preset == 2 ? Surface.Rgb(120, 110, 130) : Surface.Rgb(78, 74, 110);
-        int pw = Preset == 1 ? 0 : Fd(Surface.Scale(pb, 200));
-        pb = Preset == 1 ? 0 : Fd(pb);
-        if (vis > 0.01f)
-        {
-          var fr = r * (0.32f * sc); var fu = upP * (0.5f * sc); var ff = f * (6f * sc);
-          V3 b0 = P(-0.32f, -0.25f, -3f);
-          Quad(b0, b0 + fr * 2, b0 + fr * 2 + fu, b0 + fu, pb, o, false, true);
-          Quad(b0 + fr * 2, b0 + fr * 2 + ff, b0 + fr * 2 + ff + fu, b0 + fr * 2 + fu, pb, o, false, true);
-          Quad(b0, b0 + ff, b0 + ff + fu, b0 + fu, pb, o, false, true);
-          Quad(b0 + fu, b0 + fr * 2 + fu, b0 + fr * 2 + fu + ff, b0 + fu + ff, pb, o, false, true);
-          Quad(b0, b0 + fr * 2, b0 + fr * 2 + ff, b0 + ff, pw, o, false, true);
-          Quad(P(-0.3f, 0.2f, 3f), P(0.3f, 0.2f, 3f), P(0, 0, 4.2f), P(0, 0, 4.2f), pb, o, false, true);          // nose
-          Quad(P(-0.32f, 0, 1.6f), P(-3.4f, 0, -2.2f), P(-3.4f, 0, -2.8f), P(-0.32f, 0, -2.8f), pw, o, false, true); // delta wings
-          Quad(P(0.32f, 0, 1.6f), P(3.4f, 0, -2.2f), P(3.4f, 0, -2.8f), P(0.32f, 0, -2.8f), pw, o, false, true);
-          Quad(P(-0.25f, 0.25f, -1.6f), P(-0.9f, 1.7f, -2.9f), P(-0.9f, 1.7f, -3.2f), P(-0.25f, 0.25f, -3f), pb, o, false, true); // twin fins
-          Quad(P(0.25f, 0.25f, -1.6f), P(0.9f, 1.7f, -2.9f), P(0.9f, 1.7f, -3.2f), P(0.25f, 0.25f, -3f), pb, o, false, true);
-          if (r3.ProjectVisible(P(0, 0, -3.3f), out float ax, out float ay))
-            r3Surface.Glow(ax, ay, 5, Surface.Scale(Surface.Rgb(255, 150, 60), (int)(vis * 256)));                            // afterburner
-          // blinking navigation lights
-          bool on = (p.Blink % 1.0f) < 0.5f;
-          if (on)
-          {
-            if (r3.ProjectVisible(P(-3.4f, 0, -2.5f), out float lx, out float ly)) r3Surface.Glow(lx, ly, 3, Surface.Scale(Surface.Rgb(255, 40, 40), (int)(vis * 256)));
-            if (r3.ProjectVisible(P(3.4f, 0, -2.5f), out float gx, out float gy)) r3Surface.Glow(gx, gy, 3, Surface.Scale(Surface.Rgb(40, 255, 80), (int)(vis * 256)));
-          }
-        }
-        if (glow > 0.01f && Preset != 1 && r3.ProjectVisible(c, out float gx2, out float gy2))
-        {
-          int lc = Preset == 2 ? Surface.Rgb(255, 220, 180) : Surface.Rgb(230, 225, 255);
-          r3Surface.Glow(gx2, gy2, 3 + 9 * glow, Surface.Scale(lc, (int)(120 * glow)));
-          r3Surface.Glow(gx2, gy2, 1.5f + 2.5f * glow, Surface.Scale(lc, (int)(255 * glow)));
-        }
-        else if (glow > 0.01f && Preset == 1 && r3.ProjectVisible(c, out float gx3, out float gy3))
-          r3Surface.Glow(gx3, gy3, 2 + 4 * glow, Surface.Scale(Neon(0.9f), (int)(255 * glow)));
-        // contrail
-        for (int i = 1; i < p.Trail.Count; i++)
-        {
-          float fade = 1 - Clamp(p.Trail[i].Age / 1.8f, 0, 1);
-          r3.Line(T(p.Trail[i - 1], 0), T(p.Trail[i], 0), Surface.Scale(Preset == 1 ? Neon(0.9f) : Surface.Rgb(220, 220, 240), (int)(150 * fade)));
-        }
-      }
+      var seg = wo - pn; seg.Y = 0; float len = seg.Length(); if (len < 1e-3f) return;
+      float t = age / SmokeLife;
+      float alpha = t < 0.6f ? 1.2f : 1.2f * (1 - (t - 0.6f) / 0.4f);   // dissipates at the end
+      if (alpha <= 0.03f) return;
+      float r1 = Hash01(seed), r2 = Hash01(seed ^ 0x9E3779B9u), r3s = Hash01(seed * 7u + 13u);
+      float grow = d1 / (d1 + 4f);                                       // ~0 at the tyre, still growing far back
+      float size = (0.6f + 0.8f * r1) * big;
+      float hPeak = (0.01f + 1.9f * grow) * size / 1.5f, hLow = hPeak * 0.15f;
+      float wn = (0.015f + 0.75f * d0 / (d0 + 4f)) / 1.5f, wf = (0.015f + 0.75f * grow) / 1.5f;
+      var fwd = seg * (1f / len); var side = new V3(-fwd.Z, 0, fwd.X); var up = new V3(0, 1, 0);
+      float leanS = (r2 - 0.5f) * 1.1f, leanF = (r3s - 0.5f) * 0.9f;
+      V3 a1 = pn - side * wn, a2 = pn + side * wn, b1 = wo - side * wf, b2 = wo + side * wf;
+      V3 nLow = pn + up * hLow, peak = wo + up * hPeak + side * (leanS * hPeak) + fwd * (leanF * hPeak);
+      // fade out instead of filling the lens as it passes the camera
+      if (!r3.Project(peak, out _, out _, out float cz)) return;
+      alpha *= Clamp((cz - 0.8f) / 1f, 0, 1);
+      if (alpha <= 0.03f) return;
+      // 0 a1, 1 a2, 2 b1, 3 b2, 4 nLow, 5 peak
+      if (!P6(0, a1) || !P6(1, a2) || !P6(2, b1) || !P6(3, b2) || !P6(4, nLow) || !P6(5, peak)) return;
+      FlatTri(0, 4, 5, core, alpha); FlatTri(0, 5, 2, core, alpha);       // one side
+      FlatTri(4, 1, 3, core, alpha); FlatTri(4, 3, 5, core, alpha);       // other side
+      FlatTri(2, 5, 3, core, alpha); FlatTri(1, 4, 0, core, alpha);       // back and front
+    }
+
+    bool P6(int i, V3 p)
+    {
+      if (!r3.Project(p, out tpx[i], out tpy[i], out float z) || z < 0.3f) return false;
+      tpz[i] = 1f / z; return true;
+    }
+
+    void FlatTri(int a, int b, int c, int color, float alpha) =>
+      r3.DitherTriangle(tpx[a], tpy[a], tpx[b], tpy[b], tpx[c], tpy[c], Math.Max(tpz[a], Math.Max(tpz[b], tpz[c])), color, alpha);
+
+    V3 SmokeWorld(SmokePt p)
+    {
+      float sp = 0.35f * p.Age * p.Age;                                  // edges out to the outside of the drift
+      return new V3((float)(p.X - originX + p.OX * sp), p.Y, (float)(p.Z - originZ + p.OZ * sp));
     }
 
     // ---------------- trails: tyre marks + tail-light streaks ----------------
@@ -1953,7 +2157,7 @@ namespace RetroVis
       {
         float side = w == 0 ? -carHalfW : carHalfW;
         var wp = L(side, 0, carRearAxle);
-        bool onGround = wp.Y - carP.Y < 0.08f && Math.Abs(drift) > 0.08f;
+        bool onGround = wp.Y - carP.Y < 0.08f + 2f * Math.Abs(carPitch) && Math.Abs(drift) > 0.08f;
         Push(marks[w], wp, onGround, 0.35f);
         Push(streaks[w], L(TailPos[w].X, TailPos[w].Y, TailPos[w].Z - 0.05f), true, 0.25f);
         AddSmoke(w, wp, onGround && Math.Abs(drift) > 0.1f);
@@ -2017,10 +2221,11 @@ namespace RetroVis
             o[i] = p[i];
             var acc = new V3(0, -4f, 0);
             p[i] = p[i] + v + acc * (h * h);
-            float floor = carP.Y + 0.04f;
+            float floor = carP.Y + 0.04f - carPitch * V3.Dot(carP - p[i], new V3(carF.X, 0, carF.Z));
             if (p[i].Y < floor) { p[i] = new V3(p[i].X, floor, p[i].Z); }
           }
           for (int it = 0; it < 10; it++)
+          {
             for (int i = 1; i < RopeN; i++)
             {
               var d = p[i] - p[i - 1]; float len = (float)Math.Sqrt(V3.Dot(d, d));
@@ -2029,30 +2234,65 @@ namespace RetroVis
               if (i == 1) p[i] = p[i] - corr;
               else { p[i] = p[i] - corr * 0.5f; p[i - 1] = p[i - 1] + corr * 0.5f; }
             }
+          }
         }
       }
       ropeInit = true;
     }
 
+    V3[] ropeSmooth = new V3[0], ropeEase = new V3[0], ropeEase2 = new V3[0];
     void DrawRope()
     {
       if (carModel == null || !ropeInit) return;
       int baseCol = Preset == 1 ? Neon(0f) : Surface.Rgb(255, 30, 50);
       for (int sd = 0; sd < 2; sd++)
       {
-        var p = rope[sd];
-        for (int i = 1; i < RopeN; i++)
+        // ease out kinks first (two passes of neighbour averaging, the pinned end stays put),
+        // then a smooth curve through the points (Catmull-Rom, 6 pieces per link)
+        if (ropeEase.Length < RopeN) { ropeEase = new V3[RopeN]; ropeEase2 = new V3[RopeN]; }
+        var src = rope[sd];
+        for (int pass = 0; pass < 2; pass++)
         {
-          if (!r3.Project(p[i - 1], out float x0, out float y0, out float z0) || !r3.Project(p[i], out float x1, out float y1, out float z1) || z0 < 1f || z1 < 1f) continue;
-          if (Math.Min(z0, z1) < 3f && Math.Min(y0, y1) < r3Surface.H * 0.45f) continue;   // just over the lens
-          float f = 1 - 0.75f * i / RopeN;
+          var dst = pass == 0 ? ropeEase : ropeEase2;
+          dst[0] = src[0]; dst[RopeN - 1] = src[RopeN - 1];
+          for (int i = 1; i < RopeN - 1; i++) dst[i] = (src[i - 1] + src[i] * 2f + src[i + 1]) * 0.25f;
+          src = dst;
+        }
+        var raw = src;
+        const int Div = 6;
+        int n = (RopeN - 1) * Div + 1;
+        if (ropeSmooth.Length < n) ropeSmooth = new V3[n];
+        var p = ropeSmooth;
+        for (int j = 0; j < RopeN - 1; j++)
+        {
+          V3 q0 = raw[Math.Max(0, j - 1)], q1 = raw[j], q2 = raw[j + 1], q3 = raw[Math.Min(RopeN - 1, j + 2)];
+          for (int d = 0; d < Div; d++)
+          {
+            float t = d / (float)Div, t2 = t * t, t3 = t2 * t;
+            p[j * Div + d] = (q1 * 2f + (q2 - q0) * t + (q0 * 2f - q1 * 5f + q2 * 4f - q3) * t2 + (q1 * 3f - q0 - q2 * 3f + q3) * t3) * 0.5f;
+          }
+        }
+        p[n - 1] = raw[RopeN - 1];
+        for (int i = 1; i < n; i++)
+        {
+          // clip each piece at a plane just in front of the lens, so the trail runs right off the screen
+          // instead of stopping short where it passes the camera
+          V3 a = p[i - 1], b = p[i];
+          r3.Project(a, out _, out _, out float za); r3.Project(b, out _, out _, out float zb);
+          const float Zc = 0.35f;
+          if (za < Zc && zb < Zc) continue;
+          if (za < Zc) { a = a + (b - a) * ((Zc - za) / (zb - za)); za = Zc; }
+          else if (zb < Zc) { b = a + (b - a) * ((Zc - za) / (zb - za)); zb = Zc; }
+          float f = (1 - 0.75f * i / n) * Clamp((Math.Min(za, zb) - Zc) / 1.2f, 0.35f, 1f);   // softer where it sweeps past the lens
           int c = Surface.Scale(baseCol, (int)(255 * f));
-          int px = (int)Math.Max(1, Math.Min(5, 0.05f * r3.F / Math.Min(z0, z1)));
+          // constant thickness on screen: offsets of one pixel at each end's own depth
+          int px = (int)Math.Max(1, Math.Min(4, 0.05f * r3.F / Math.Max(Math.Min(za, zb), 2f)));
+          float ua = za / r3.F, ub = zb / r3.F;
           for (int k = -px; k <= px; k++)
           {
             float t = Math.Abs(k) / (float)(px + 1);
             int cc = k == 0 ? Surface.AddSat(c, Surface.Scale(Surface.Rgb(255, 170, 180), (int)(160 * f))) : Surface.Scale(c, (int)(230 * (1 - t)));
-            r3.Line(p[i - 1] + new V3(0, k * 0.012f, 0), p[i] + new V3(0, k * 0.012f, 0), cc);
+            r3.Line(a + new V3(0, k * ua, 0), b + new V3(0, k * ub, 0), cc);
           }
         }
       }
@@ -2137,7 +2377,7 @@ namespace RetroVis
 
     public void Begin(Surface surf, V3 camPos, V3 target, float fovScale, float rollAngle)
     {
-      s = surf;
+      s = surf; ncmd = 0;
       if (depth.Length != s.W * s.H) depth = new float[s.W * s.H]; else Array.Clear(depth, 0, depth.Length);
       if (Tag.Length != s.W * s.H) Tag = new byte[s.W * s.H]; else Array.Clear(Tag, 0, Tag.Length);
       cam = camPos;
@@ -2165,6 +2405,7 @@ namespace RetroVis
     public bool ProjectVisible(V3 world, out float x, out float y)
     {
       if (!Project(world, out x, out y, out float z)) return false;
+      Flush();
       int ix = (int)x, iy = (int)y;
       if ((uint)ix >= (uint)s.W || (uint)iy >= (uint)s.H) return false;
       return 1f / z >= depth[iy * s.W + ix] * 0.98f;
@@ -2216,30 +2457,100 @@ namespace RetroVis
         for (int i = 0; i < n; i++) Line(world[i], world[(i + 1) % n], outline);
     }
 
+    // Narrows a row to the part inside the triangle (one pixel generous; the loops still test each
+    // pixel). w0/w1 are the edge weights at x0, e0/e1 how much they change per pixel.
+    static bool Span(float w0, float w1, float e0, float e1, ref int x0, ref int x1)
+    {
+      float lo = 0, hi = x1 - x0;
+      if (!Cut(w0, e0, ref lo, ref hi) || !Cut(w1, e1, ref lo, ref hi) || !Cut(1 - w0 - w1, -e0 - e1, ref lo, ref hi)) return false;
+      int s = x0;
+      x0 = Math.Max(s, s + (int)lo - 1); x1 = Math.Min(x1, s + (int)hi + 2);
+      return x0 <= x1;
+    }
+    static bool Cut(float w, float e, ref float lo, ref float hi)
+    {
+      if (e > 1e-12f) { float k = -w / e; if (k > lo) lo = k; }
+      else if (e < -1e-12f) { float k = -w / e; if (k < hi) hi = k; }
+      else return w >= -1e-4f;
+      return lo <= hi + 2;
+    }
+
     void Tri(int a, int b, int c, int color)
     {
-      float area = (sx[b] - sx[a]) * (sy[c] - sy[a]) - (sx[c] - sx[a]) * (sy[b] - sy[a]);
-      if (Math.Abs(area) < 1e-3f) return;
-      int x0 = Math.Max(0, (int)Math.Floor(Math.Min(sx[a], Math.Min(sx[b], sx[c])))), x1 = Math.Min(s.W - 1, (int)Math.Ceiling(Math.Max(sx[a], Math.Max(sx[b], sx[c]))));
-      int y0 = Math.Max(0, (int)Math.Floor(Math.Min(sy[a], Math.Min(sy[b], sy[c])))), y1 = Math.Min(s.H - 1, (int)Math.Ceiling(Math.Max(sy[a], Math.Max(sy[b], sy[c]))));
-      if (x0 > x1 || y0 > y1) return;
+      ref var m = ref Next();
+      m.Kind = 0; m.Color = color; m.Tag = WriteTag;
+      m.x0 = sx[a]; m.x1 = sx[b]; m.x2 = sx[c]; m.y0 = sy[a]; m.y1 = sy[b]; m.y2 = sy[c]; m.z0 = sz[a]; m.z1 = sz[b]; m.z2 = sz[c];
+      Bound(ref m);
+    }
+
+    // ---- deferred drawing: triangles and lines are queued, then drawn in order by several threads,
+    // each looking after its own bands of rows. Anything that reads or paints the picture directly flushes first.
+    struct Cmd
+    {
+      public int Kind, Color, Top, Bottom, Left, Right;                       // 0 flat triangle, 1 textured triangle, 2 line
+      public byte Tag; public bool OutlineOnly;
+      public float x0, y0, z0, x1, y1, z1, x2, y2, z2, u0, v0, u1, v1, u2, v2, Area;
+      public int[] Tex; public int Tw, Th, Fk, Shade, Flat, Glow, Tint, Fog;
+    }
+    Cmd[] cmds = new Cmd[4096]; int ncmd;
+    ref Cmd Next() { if (ncmd == cmds.Length) Array.Resize(ref cmds, ncmd * 2); cmds[ncmd].Tex = null; return ref cmds[ncmd++]; }
+    void Bound(ref Cmd m)
+    {
+      m.Area = (m.x1 - m.x0) * (m.y2 - m.y0) - (m.x2 - m.x0) * (m.y1 - m.y0);
+      m.Left = Math.Max(0, (int)Math.Floor(Math.Min(m.x0, Math.Min(m.x1, m.x2)))); m.Right = Math.Min(s.W - 1, (int)Math.Ceiling(Math.Max(m.x0, Math.Max(m.x1, m.x2))));
+      m.Top = Math.Max(0, (int)Math.Floor(Math.Min(m.y0, Math.Min(m.y1, m.y2)))); m.Bottom = Math.Min(s.H - 1, (int)Math.Ceiling(Math.Max(m.y0, Math.Max(m.y1, m.y2))));
+      if (Math.Abs(m.Area) < 1e-3f || m.Left > m.Right || m.Top > m.Bottom) ncmd--;   // nothing to see
+    }
+
+    static readonly System.Threading.Tasks.ParallelOptions threads = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(8, Environment.ProcessorCount / 2)) };
+    public static void Rows(int from, int to, Action<int, int> band)
+    {
+      int n = to - from; if (n <= 0) return;
+      int bands = n * 1L >= 200 ? 32 : 1;
+      if (bands == 1) { band(from, to); return; }
+      System.Threading.Tasks.Parallel.For(0, bands, threads, b => band(from + n * b / bands, from + n * (b + 1) / bands));
+    }
+
+    public void Flush()
+    {
+      if (ncmd == 0) return;
+      if (ncmd < 12 || s.H < 200) Band(0, s.H); else Rows(0, s.H, Band);
+      ncmd = 0;
+    }
+
+    void Band(int from, int to)
+    {
+      for (int k = 0; k < ncmd; k++)
+      {
+        ref var m = ref cmds[k];
+        if (m.Bottom < from || m.Top >= to) continue;
+        int a = Math.Max(m.Top, from), b = Math.Min(m.Bottom, to - 1);
+        if (m.Kind == 0) RunTri(ref m, a, b); else if (m.Kind == 1) RunTex(ref m, a, b); else RunLine(ref m, from, to);
+      }
+    }
+
+    void RunTri(ref Cmd c, int y0, int y1)
+    {
+      int x0 = c.Left, x1 = c.Right, color = c.Color; float area = c.Area;
       float inv = 1f / area;
-      float e0x = (sy[b] - sy[c]) * inv, e1x = (sy[c] - sy[a]) * inv;
+      float e0x = (c.y1 - c.y2) * inv, e1x = (c.y2 - c.y0) * inv;
       var px = s.Px; int W = s.W;
       for (int y = y0; y <= y1; y++)
       {
         float py = y + 0.5f, pxs = x0 + 0.5f;
-        float w0 = ((sx[b] - pxs) * (sy[c] - py) - (sx[c] - pxs) * (sy[b] - py)) * inv;
-        float w1 = ((sx[c] - pxs) * (sy[a] - py) - (sx[a] - pxs) * (sy[c] - py)) * inv;
-        int row = y * W;
-        for (int x = x0; x <= x1; x++, w0 += e0x, w1 += e1x)
+        float w0 = ((c.x1 - pxs) * (c.y2 - py) - (c.x2 - pxs) * (c.y1 - py)) * inv;
+        float w1 = ((c.x2 - pxs) * (c.y0 - py) - (c.x0 - pxs) * (c.y2 - py)) * inv;
+        int row = y * W, xs = x0, xe = x1;
+        if (!Span(w0, w1, e0x, e1x, ref xs, ref xe)) continue;
+        w0 += e0x * (xs - x0); w1 += e1x * (xs - x0);
+        for (int x = xs; x <= xe; x++, w0 += e0x, w1 += e1x)
         {
           float w2 = 1 - w0 - w1;
           if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-          float iz = w0 * sz[a] + w1 * sz[b] + w2 * sz[c];
+          float iz = w0 * c.z0 + w1 * c.z1 + w2 * c.z2;
           int i = row + x;
           if (iz <= depth[i]) continue;
-          depth[i] = iz; px[i] = color; Tag[i] = WriteTag;
+          depth[i] = iz; px[i] = color; Tag[i] = c.Tag;
         }
       }
     }
@@ -2322,6 +2633,7 @@ namespace RetroVis
 
     void LightRaster(int ia, int ib, int ic, int color)
     {
+      Flush();
       int[] id = { ia, ib, ic };
       for (int j = 0; j < 3; j++)
       {
@@ -2338,7 +2650,10 @@ namespace RetroVis
       for (int y = y0; y <= y1; y++)
       {
         float py = y + 0.5f;
-        for (int x = x0; x <= x1; x++)
+        int xs = x0, xe = x1; float p0 = x0 + 0.5f;
+        if (!Span(((lx[1] - p0) * (ly[2] - py) - (lx[2] - p0) * (ly[1] - py)) * inv, ((lx[2] - p0) * (ly[0] - py) - (lx[0] - p0) * (ly[2] - py)) * inv,
+                  (ly[1] - ly[2]) * inv, (ly[2] - ly[0]) * inv, ref xs, ref xe)) continue;
+        for (int x = xs; x <= xe; x++)
         {
           float pxs = x + 0.5f;
           float w0 = ((lx[1] - pxs) * (ly[2] - py) - (lx[2] - pxs) * (ly[1] - py)) * inv;
@@ -2358,31 +2673,40 @@ namespace RetroVis
 
     void TexTri(int a, int b, int c, int[] tex, int tw, int th, float fog, bool outlineOnly)
     {
-      float area = (tx[b] - tx[a]) * (ty[c] - ty[a]) - (tx[c] - tx[a]) * (ty[b] - ty[a]);
-      if (Math.Abs(area) < 1e-3f) return;
-      int x0 = Math.Max(0, (int)Math.Floor(Math.Min(tx[a], Math.Min(tx[b], tx[c])))), x1 = Math.Min(s.W - 1, (int)Math.Ceiling(Math.Max(tx[a], Math.Max(tx[b], tx[c]))));
-      int y0 = Math.Max(0, (int)Math.Floor(Math.Min(ty[a], Math.Min(ty[b], ty[c])))), y1 = Math.Min(s.H - 1, (int)Math.Ceiling(Math.Max(ty[a], Math.Max(ty[b], ty[c]))));
-      if (x0 > x1 || y0 > y1) return;
-      float inv = 1f / area; int fk = (int)(fog * 256);
+      ref var m = ref Next();
+      m.Kind = 1; m.Tex = tex; m.Tw = tw; m.Th = th; m.Fk = (int)(fog * 256); m.Fog = Fog; m.OutlineOnly = outlineOnly;
+      m.Shade = modelShade; m.Flat = modelFlat; m.Glow = modelGlow; m.Tint = ModelTint;
+      m.x0 = tx[a]; m.x1 = tx[b]; m.x2 = tx[c]; m.y0 = ty[a]; m.y1 = ty[b]; m.y2 = ty[c]; m.z0 = tz[a]; m.z1 = tz[b]; m.z2 = tz[c];
+      m.u0 = tu[a]; m.u1 = tu[b]; m.u2 = tu[c]; m.v0 = tv[a]; m.v1 = tv[b]; m.v2 = tv[c];
+      Bound(ref m);
+    }
+
+    void RunTex(ref Cmd c, int y0, int y1)
+    {
+      int x0 = c.Left, x1 = c.Right, tw = c.Tw, th = c.Th; var tex = c.Tex; bool outlineOnly = c.OutlineOnly; float area = c.Area;
+      float inv = 1f / area;
       for (int y = y0; y <= y1; y++)
       {
         float py = y + 0.5f;
-        for (int x = x0; x <= x1; x++)
+        int xs = x0, xe = x1; float p0 = x0 + 0.5f;
+        if (!Span(((c.x1 - p0) * (c.y2 - py) - (c.x2 - p0) * (c.y1 - py)) * inv, ((c.x2 - p0) * (c.y0 - py) - (c.x0 - p0) * (c.y2 - py)) * inv,
+                  (c.y1 - c.y2) * inv, (c.y2 - c.y0) * inv, ref xs, ref xe)) continue;
+        for (int x = xs; x <= xe; x++)
         {
           float pxs = x + 0.5f;
-          float w0 = ((tx[b] - pxs) * (ty[c] - py) - (tx[c] - pxs) * (ty[b] - py)) * inv;
-          float w1 = ((tx[c] - pxs) * (ty[a] - py) - (tx[a] - pxs) * (ty[c] - py)) * inv;
+          float w0 = ((c.x1 - pxs) * (c.y2 - py) - (c.x2 - pxs) * (c.y1 - py)) * inv;
+          float w1 = ((c.x2 - pxs) * (c.y0 - py) - (c.x0 - pxs) * (c.y2 - py)) * inv;
           float w2 = 1 - w0 - w1;
           if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-          float iz = w0 * tz[a] + w1 * tz[b] + w2 * tz[c];
+          float iz = w0 * c.z0 + w1 * c.z1 + w2 * c.z2;
           int i = y * s.W + x;
           if (iz <= depth[i]) continue;
           int t;
-          if (tex == null && modelFlat == -2) { depth[i] = iz; continue; }   // depth only (hidden-line wireframe)
-          if (tex == null) t = modelFlat;
+          if (tex == null && c.Flat == -2) { depth[i] = iz; continue; }   // depth only (hidden-line wireframe)
+          if (tex == null) t = c.Flat;
           else
           {
-            float uu = (w0 * tu[a] + w1 * tu[b] + w2 * tu[c]) / iz, vv = (w0 * tv[a] + w1 * tv[b] + w2 * tv[c]) / iz;
+            float uu = (w0 * c.u0 + w1 * c.u1 + w2 * c.u2) / iz, vv = (w0 * c.v0 + w1 * c.v1 + w2 * c.v2) / iz;
             int px = (int)Math.Floor(uu * tw) % tw, pyy = (int)Math.Floor(vv * th) % th;   // wrap (repeat)
             if (px < 0) px += tw; if (pyy < 0) pyy += th;
             int texel = tex[pyy * tw + px];
@@ -2390,18 +2714,18 @@ namespace RetroVis
             t = texel & 0xFFFFFF;
           }
           // lit tail lights: red-dominant texels become emissive (no shading, no fog)
-          if (modelGlow > 0)
+          if (c.Glow > 0)
           {
             int r = (t >> 16) & 255, g = (t >> 8) & 255, bl = t & 255;
             if (r > 70 && r > g * 2.6f && r > bl * 2.2f)
             {
               depth[y * s.W + x] = iz;
-              s.Px[y * s.W + x] = Surface.Rgb(Math.Min(255, r * modelGlow / 160 + 40), Math.Min(255, g * modelGlow / 256 + 10), Math.Min(255, bl * modelGlow / 256 + 20));
+              s.Px[y * s.W + x] = Surface.Rgb(Math.Min(255, r * c.Glow / 160 + 40), Math.Min(255, g * c.Glow / 256 + 10), Math.Min(255, bl * c.Glow / 256 + 20));
               continue;
             }
           }
-          if (modelShade != 256) t = Surface.Scale(t, modelShade);
-          if (ModelTint != 0) t = Surface.AddSat(t, ModelTint);
+          if (c.Shade != 256) t = Surface.Scale(t, c.Shade);
+          if (c.Tint != 0) t = Surface.AddSat(t, c.Tint);
           if (outlineOnly)
           {
             int bright = ((t >> 16) & 255) + ((t >> 8) & 255) + (t & 255);
@@ -2410,7 +2734,7 @@ namespace RetroVis
             continue;
           }
           depth[i] = iz;
-          s.Px[i] = Surface.Lerp(t, Fog, fk);
+          s.Px[i] = Surface.Lerp(t, c.Fog, c.Fk);
         }
       }
     }
@@ -2432,6 +2756,7 @@ namespace RetroVis
 
     void DitherTri(float ax, float ay, float bx, float by, float cx, float cy, float iz, int color, float alpha)
     {
+      Flush();
       float area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
       if (Math.Abs(area) < 1e-3f) return;
       int x0 = Math.Max(0, (int)Math.Floor(Math.Min(ax, Math.Min(bx, cx)))), x1 = Math.Min(s.W - 1, (int)Math.Ceiling(Math.Max(ax, Math.Max(bx, cx))));
@@ -2442,7 +2767,10 @@ namespace RetroVis
       for (int y = y0; y <= y1; y++)
       {
         float py = y + 0.5f;
-        for (int x = x0; x <= x1; x++)
+        int xs = x0, xe = x1; float p0 = x0 + 0.5f;
+        if (!Span(((bx - p0) * (cy - py) - (cx - p0) * (by - py)) * inv, ((cx - p0) * (ay - py) - (ax - p0) * (cy - py)) * inv,
+                  (by - cy) * inv, (cy - ay) * inv, ref xs, ref xe)) continue;
+        for (int x = xs; x <= xe; x++)
         {
           if (Bayer[(y & 3) * 4 + (x & 3)] >= thr) continue;
           float pxs = x + 0.5f;
@@ -2465,19 +2793,38 @@ namespace RetroVis
       else if (b.Z < Near) b = a + (b - a) * ((a.Z - Near) / (a.Z - b.Z));
       float iza = 1 / a.Z, izb = 1 / b.Z;
       float xa = Cx + a.X * iza * F, ya = Cy - a.Y * iza * F, xb = Cx + b.X * izb * F, yb = Cy - b.Y * izb * F;
-      float dx = xb - xa, dy = yb - ya;
-      int steps = (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy)));
-      if (steps > 4000) return;
-      if (steps < 1) steps = 1;
-      for (int k = 0; k <= steps; k++)
+      if (Math.Max(Math.Abs(xb - xa), Math.Abs(yb - ya)) > 4000f * Math.Max(1, s.H / 270)) return;
+      ref var m = ref Next();
+      m.Kind = 2; m.Color = color; m.x0 = xa; m.y0 = ya; m.z0 = iza; m.x1 = xb; m.y1 = yb; m.z1 = izb;
+      m.Top = (int)Math.Floor(Math.Min(ya, yb)); m.Bottom = (int)Math.Ceiling(Math.Max(ya, yb)) + 4;
+      if (m.Bottom < 0 || m.Top >= s.H) ncmd--;
+    }
+
+    void RunLine(ref Cmd c, int from, int to)
+    {
+      float xa = c.x0, ya = c.y0, iza = c.z0, izb = c.z1; int color = c.Color;
+      float dx = c.x1 - xa, dy = c.y1 - ya;
+      int steps = Math.Max(1, (int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))));
+      int thick = Math.Max(1, (int)(s.H / 360f + 0.25f)); bool steep = Math.Abs(dy) > Math.Abs(dx);
+      // only the steps that can touch this band
+      int k0 = 0, k1 = steps;
+      if (Math.Abs(dy) > 1e-3f)
+      {
+        float ta = (from - thick - 1 - ya) / dy, tb = (to + 1 - ya) / dy; if (ta > tb) { float q = ta; ta = tb; tb = q; }
+        k0 = (int)Math.Max(0, Math.Min(steps, ta * steps - 1)); k1 = (int)Math.Max(0, Math.Min(steps, tb * steps + 1));
+      }
+      for (int k = k0; k <= k1; k++)
       {
         float t = k / (float)steps;
         int x = (int)(xa + dx * t), y = (int)(ya + dy * t);
-        if ((uint)x >= (uint)s.W || (uint)y >= (uint)s.H) continue;
         float iz = iza + (izb - iza) * t;
-        int i = y * s.W + x;
-        if (iz * 1.03f + 0.002f < depth[i]) continue;
-        s.Px[i] = Surface.AddSat(s.Px[i], color);
+        for (int o = 0; o < thick; o++)                                      // thicker on bigger pictures, so the neon keeps its weight
+        {
+          int xx = steep ? x + o : x, yy = steep ? y : y + o;
+          if ((uint)xx >= (uint)s.W || yy < from || yy >= to) continue;
+          int j = yy * s.W + xx;
+          if (iz * 1.03f + 0.002f >= depth[j]) s.Px[j] = Surface.AddSat(s.Px[j], color);
+        }
       }
     }
   }
