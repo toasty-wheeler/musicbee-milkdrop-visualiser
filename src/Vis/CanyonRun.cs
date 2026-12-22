@@ -10,7 +10,7 @@ namespace RetroVis
   public sealed partial class CanyonRun : Vis
   {
     public override string Name => "Canyon Run";
-    public override string[] Presets => new[] { "Golden hour", "Clear morning", "Midnight", "Scarlet dusk" };
+    public override string[] Presets => new[] { "Golden hour", "Clear morning", "Midnight", "Scarlet dusk", "Teal haze (XFA-36A)" };
     public override bool Sharp => true;
 
     sealed class Look
@@ -32,6 +32,9 @@ namespace RetroVis
       new Look { SunAz = -0.45f, SunEl = 0.34f, Fog = 0.00105f, Sun = new V3(1.45f, 0.62f, 0.5f), Sky = new V3(0.52f, 0.40f, 0.66f), Bounce = new V3(0.34f, 0.15f, 0.18f),
         RockA = C(0xB0607A), RockB = C(0x6E3A5C), RockC = C(0xE0A08E), Sand = C(0xC49A9A), Top = C(0x2A1C58), Mid = C(0x8C4C8C), Horizon = C(0xFF9A78), Glow = new V3(1.0f, 0.42f, 0.25f), Water = C(0x2A2350),
         CloudLit = C(0xFFB49A), CloudDark = C(0x6A4478), Lamp = C(0xFFC23F), Lamp2 = C(0x7A5BFF) },
+      new Look { SunAz = 0.5f, SunEl = 0.66f, Fog = 0.0011f, Sun = new V3(1.22f, 1.20f, 1.05f), Sky = new V3(0.54f, 0.64f, 0.66f), Bounce = new V3(0.30f, 0.34f, 0.30f),
+        RockA = C(0x9AA295), RockB = C(0x66746E), RockC = C(0xD2D2BE), Sand = C(0xB4B29C), Top = C(0x20404C), Mid = C(0x55807F), Horizon = C(0xC9D6C6), Glow = new V3(0.55f, 0.55f, 0.42f), Water = C(0x0F4A4C),
+        CloudLit = C(0xE6EEE4), CloudDark = C(0x6F8C8E), Lamp = C(0x39C6FF), Lamp2 = C(0xFF8A3C) },
     };
     Look look = looks[0]; V3 sunDir;
 
@@ -65,7 +68,8 @@ namespace RetroVis
       public Kind Kind; public double S0, S1; public int Seed;
       public readonly List<(double S, float Len, float Angle)> Turns = new List<(double, float, float)>();
       public readonly List<(double S, float Y)> Height = new List<(double, float)>();
-      public readonly List<Bridge> Bridges = new List<Bridge>(); public readonly List<Rail> Rails = new List<Rail>(); public readonly List<Fall> Falls = new List<Fall>();
+      public readonly List<Bridge> Bridges = new List<Bridge>(); public readonly List<Rail> Rails = new List<Rail>(); public readonly List<Spire> Spires = new List<Spire>();
+      public readonly List<Track> Tracks = new List<Track>(); public readonly Dictionary<string, double> Marks = new Dictionary<string, double>(); public Slot Slot; public readonly List<Walker> Walkers = new List<Walker>(); public double NextWalker; public int WalkerSide, WalkerNo; public Slide Slide; public Falls Falls; public Wreckage TrainFall; public Dam Dam; public Walker Wader; public double Carrier; public readonly List<Mine> Mines = new List<Mine>(); public Race Race;
       public readonly List<Gate> Gates = new List<Gate>(); public double Glass0, Glass1; public readonly List<Ship> Ships = new List<Ship>(); public readonly List<Puff> Puffs = new List<Puff>();
       public float K(double s) { float k = 0; foreach (var t in Turns) if (s > t.S && s < t.S + t.Len) { float q = Sin((float)((s - t.S) / t.Len * Math.PI)); k += 2 * t.Angle / t.Len * q * q; } return k; }
       public float Y(double s)
@@ -84,6 +88,8 @@ namespace RetroVis
     readonly List<Node> nodes = new List<Node>(); long first; readonly List<Zone> zones = new List<Zone>();
     readonly Random rnd = new Random(); int zoneNo; float routeHeading;
     static readonly string startAt = Environment.GetEnvironmentVariable("CR_START");      // tests: "tunnel", "sea", "glass", "split"
+
+    static readonly float[] lookAt = Environment.GetEnvironmentVariable("CR_CAM") is string cam ? Array.ConvertAll(cam.Split(','), v => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture)) : null;      // tests: walk round the jet (angle, height, metres, turning)
 
     Zone ZoneAt(double s) { foreach (var z in zones) if (s < z.S1) return z; return null; }
     Node At(long i)
@@ -126,8 +132,8 @@ namespace RetroVis
 
     // ---------------- state ----------------
     readonly SkyRaster ras = new SkyRaster(); readonly MusicSense ears = new MusicSense(); Surface surf;
-    double flown; float speed = 150, ox, oy, vx, vy, bank, bankV, drift, driftV, pitch, roll, rollT = -1, rollDir = 1, sinceRoll, energy, kick, playing, silent, glare, time, camUp = 4, camDist = 25, camRoll, camSide;
-    bool ready, wasInside; int madeLook = -1, beatNo;
+    double flown; float speed = 60, surge, surgeV, lift, barrel,  ox, oy, vx, vy, bank, bankV, drift, driftV, pitch, roll, rollT = -1, rollDir = 1, sinceRoll, rolls = 1, energy, kick, playing, silent, glare, time, camUp = 4, lookUp, camDist = 25, camRoll, camSide;
+    bool ready, wasInside, wasEntering; int madeLook = -1, beatNo;
     readonly float[] kicks = new float[256], notes = new float[256]; int histAt; float histT;      // the last few seconds of the music, for light that runs away down the tunnel
 
     public override void Start(Surface s)
@@ -138,7 +144,7 @@ namespace RetroVis
       {
         ready = true; MakePictures(); LoadModels(); At(200); flown = 160;
         if (startAt == "tunnel") flown = zones[0].S1 - 260;
-        else if (startAt != null) { while (zones.Count < 4) AddZone(); var t = zones[1]; flown = startAt == "sea" ? zones[2].S0 - 150 : startAt == "glass" ? t.Glass0 - 200 : startAt == "coast" ? zones[2].S1 - 1000 : startAt == "split" ? t.Gates.Find(g => g.Split).S - 520 : startAt == "canyon2" ? zones[3].S0 + 200 : double.Parse(startAt, System.Globalization.CultureInfo.InvariantCulture); }
+        else if (startAt != null) { while (zones.Count < 4) AddZone(); var t = zones[1]; double mark = -1; foreach (var q in zones) if (mark < 0 && q.Marks.TryGetValue(startAt, out double m)) mark = m; flown = mark >= 0 ? Math.Max(160, mark) : startAt == "sea" ? zones[2].S0 - 150 : startAt == "glass" ? t.Glass0 - 200 : startAt == "far" ? zones[2].S1 - 1420 : startAt == "coast" ? zones[2].S1 - 1000 : startAt == "door" ? t.Gates.Find(g => g.Slam).S - 560 : startAt == "walls" ? t.Gates.Find(g => g.Walls != null).S - 420 : startAt == "split" ? t.Gates.Find(g => g.Split).S - 520 : startAt == "canyon2" ? zones[3].S0 + 200 : double.Parse(startAt, System.Globalization.CultureInfo.InvariantCulture); }
         At((long)(flown / Step) + 4);
       }
       if (madeLook != Preset) { madeLook = Preset; foreach (var n in nodes) { n.Lit = false; n.BedL = null; } }
@@ -153,15 +159,15 @@ namespace RetroVis
       Aim(dt, here);
       // what is outside: the sky, or deep water around the tunnel (switched where the outside can't be seen)
       deep = tunnel && camS > here.S0 + 120 && camS < here.S1 - InView - 30;
-      SetAir(here);
+      RunWar(dt); RunHazards(dt); SetAir(here); WatchWater(dt);
       DrawRoute(here);
-      DrawPlane();
+      WorkFlaps(dt); DrawPlane();
       if (here.Kind != Kind.Tunnel || !deep) DrawShips();
       Lap(0); Tris = ras.Count; ras.Flush(); Lap(1); ras.Air(); Lap(2);
       DrawSeeThrough(here, dt);
       DrawTrails(dt); DrawFlames(); Lap(3);
       ras.Flush(); Lap(4);
-      ras.Finish();
+      ras.Finish(); WetLens(s);
       if (glare > 0.01f) { int g = Surface.Scale(ToInt(Mix(look.Horizon, new V3(1, 1, 1), 0.4f)), (int)(glare * 200)); SkyRasterRows(s.H, y => { int r = y * s.W; for (int x = 0; x < s.W; x++) s.Px[r + x] = Surface.AddSat(s.Px[r + x], g); }); }
     }
     // Where the time goes, for the harness: queueing, solid things, air and water, queueing see-through things, drawing them.
@@ -186,7 +192,7 @@ namespace RetroVis
     double camS;
     void Fly(float dt)
     {
-      var zone = ZoneAt(flown); float want = 128 + 62 * energy + (zone.Kind == Kind.Sea ? 26 : 0);
+      var zone = ZoneAt(flown); float want = Lerp(52, 128 + 62 * energy + (zone.Kind == Kind.Sea ? 26 : 0), playing);      // no music: it idles along
       speed += (want - speed) * Ease(dt, 0.8f);
       double was = flown; flown += speed * dt;
       At((long)((flown + 1500) / Step));
@@ -202,40 +208,52 @@ namespace RetroVis
       float slide = Clamp(-kNow * 1500, -13, 13);                       // tight turns throw it wide
       if (zone.Kind == Kind.Canyon)
       {
-        tx = slide + 6 * (Noise((float)(flown / 260), 3) * 2 - 1); ty = 5 * (Noise((float)(flown / 330), 9) * 2 - 1); T = 1.15f;
+        tx = slide + 6 * (Noise((float)(flown / 260), 3) * 2 - 1); ty = 1.5f * (Noise((float)(flown / 330), 9) * 2 - 1); T = 1.15f;
         foreach (var r in zone.Rails) if (flown > r.S0 - 100 && flown < r.S1) tx = r.Side > 0 ? Math.Min(tx, 9) : Math.Max(tx, -9);
-        foreach (var b in zone.Bridges) if (b.S > flown - 25 && b.S < flown + speed * 1.7f) { Pose(b.S, out var bp, out _); if (b.Low) ty = b.Y + 14 - bp.Y; else ty = Math.Min(ty, b.Y - 17 - bp.Y); tx = Clamp(tx, -12, 12); T = Math.Max(0.35f, (float)(b.S - flown) / speed); break; }
+        foreach (var b in zone.Bridges) if (b.S > flown - 25 && b.S < flown + speed * 1.7f) { Pose(b.S, out var bp, out _); if (!b.Over) ty = Math.Min(ty, b.Y - 13 - bp.Y); tx = Clamp(tx, -12, 12); T = Math.Max(0.35f, (float)(b.S - flown) / speed); break; }
         if (flown > zone.S1 - 330) { tx = ty = 0; T = Math.Max(0.3f, (float)(zone.S1 - 40 - flown) / speed); }
       }
       else if (zone.Kind == Kind.Sea)
       {
-        tx = 26 * (Noise((float)(flown / 420), 5) * 2 - 1); ty = 4 * (Noise((float)(flown / 300), 7) * 2 - 1); T = 1.5f;
+        tx = 26 * (Noise((float)(flown / 420), 5) * 2 - 1); ty = 1.4f * (Noise((float)(flown / 300), 7) * 2 - 1); T = 1.5f;
+        dodging -= dt; dodgeWait -= dt; if (dodging > 0) { tx = dodgeX; ty = dodgeY; T = 0.85f; }
+        foreach (var q in zone.Ships) if (q.S > flown - 110 && q.S < flown + 190) { float keep = Math.Abs(q.X) - (q.Size * (0.5f * Math.Abs(Sin(q.Turn)) + (q.Big ? 0.13f : 0.06f)) + 12); tx = q.X > 0 ? Math.Min(tx, keep) : Math.Max(tx, -keep); }
         if (flown > zone.S1 - 420) { tx = ty = 0; T = Math.Max(0.5f, (float)(zone.S1 - 60 - flown) / speed); }
       }
       else { tx = slide * 0.6f + 5 * (Noise((float)(flown / 210), 1) * 2 - 1); ty = 4 * (Noise((float)(flown / 170), 2) * 2 - 1); T = 0.9f; if (flown > zone.S1 - 200 || flown < zone.S0 + 60) { tx = ty = 0; T = 0.6f; } }
       if (g != null) g.Steer(this, ref tx, ref ty, ref T);
+      bool orbit = false; float lean2 = 0; if (g != null) orbit = Orbit(g, dt, out lean2);
+      var track = NextTrack(zone, g); int led = 0; if (track != null) { led = track.Follow(this, dt, out float l3); if (led == 2) { orbit = true; lean2 = l3; } }
       T = Math.Max(T, 0.05f);
       float ax = Clamp(6 * (tx - ox) / (T * T) - 4 * vx / T, -420, 420), ay = Clamp(6 * (ty - oy) / (T * T) - 4 * vy / T, -420, 420);
-      if (T > 0.8f) { ax = Clamp(ax, -70, 70); ay = Clamp(ay, -45, 45); }
+      if (T > 0.8f) { float hard = zone.Kind == Kind.Sea && dodging > 0 ? 2.1f : 1; ax = Clamp(ax, -70 * hard, 70 * hard); ay = Clamp(ay, -45 * hard, 45 * hard); }
       int sub = Math.Max(1, (int)(dt / 0.004f)); float h = dt / sub;
-      if (T <= 0.8f) for (int i = 0; i < sub; i++) { float q = Math.Max(0.03f, T - i * h); vx += Clamp(6 * (tx - ox) / (q * q) - 4 * vx / q, -420, 420) * h; vy += Clamp(6 * (ty - oy) / (q * q) - 4 * vy / q, -420, 420) * h; ox += vx * h; oy += vy * h; }
+      if (led == 1) ax = trackPull; else if (orbit) ax = 0; else if (T <= 0.8f) for (int i = 0; i < sub; i++) { float q = Math.Max(0.03f, T - i * h); vx += Clamp(6 * (tx - ox) / (q * q) - 4 * vx / q, -420, 420) * h; vy += Clamp(6 * (ty - oy) / (q * q) - 4 * vy / q, -420, 420) * h; ox += vx * h; oy += vy * h; }
       else { vx += ax * dt; vy += ay * dt; ox += vx * dt; oy += vy * dt; }
       for (long i = (long)(was / Step) + 1; i <= now + 3; i++) { var n = At(i); n.Ox = ox; n.Oy = oy; }
-      CheckDoors(was);
+      CheckDoors(was); CheckTricks(was);
 
       // Attitude: leans into bends and side-steps; in tight turns the nose swings in and the tail slides out.
-      float tight = Clamp(Math.Abs(k) * 135, 0, 1), lean = Clamp(k * 175 + ax * 0.0085f, -1.45f, 1.45f);
-      Spring(ref bank, ref bankV, lean, 52, 10.5f, dt);
-      float slip = Clamp(k * 78, -0.8f, 0.8f) * (0.45f + 0.55f * tight) * (0.8f + 0.45f * energy + 0.12f * kick);
+      float tight = Clamp(Math.Abs(k) * 135, 0, 1), lean = Clamp(k * 175 + ax * 0.0085f, -1.45f, 1.45f), pace = Clamp(speed / 125, 0.4f, 1); lean *= pace;
+      if (g != null && g.Slam) lean = Lerp(lean, g.Dir * 1.5708f, Step01(1.35f, 0.8f, (float)(g.S - flown) / speed));      // on its side through the last gap
+      if (orbit) lean = lean2; else { float turns = (float)Math.Round((bank - lean) / (Math.PI * 2)) * (float)(Math.PI * 2); bank -= turns; }
+      Spring(ref bank, ref bankV, lean, orbit ? 90 : 52, orbit ? 14 : 10.5f, dt);
+      float slip = (orbit ? 0.3f : 1) * Clamp(k * 78, -0.8f, 0.8f) * (0.45f + 0.55f * tight) * (0.8f + 0.45f * energy + 0.12f * kick) * pace;
       Spring(ref drift, ref driftV, slip, 26, 7f, dt);
       Pose(flown + 6, out var pa, out _); Pose(flown - 6, out var pb, out _);
-      pitch += (Clamp((pa.Y - pb.Y) / 12 + vy / speed * 1.3f + 0.10f * tight, -0.5f, 0.5f) - pitch) * Ease(dt, 7);
-      // now and then a roll, started on a beat where there is room
-      sinceRoll += dt; bool room = (zone.Kind == Kind.Sea || zone.Kind == Kind.Canyon && Math.Abs(k) < 0.002f || zone.Kind == Kind.Tunnel && g == null) && Math.Abs(bank) < 0.5f;
-      if (rollT < 0 && room && ears.NewBeat && energy > 0.35f && sinceRoll > 9) { rollT = 0; rollDir = vx < 0 ? -1 : 1; sinceRoll = 0; }
-      if (rollT >= 0) { rollT += dt / 0.95f; roll = rollDir * Smooth(rollT) * (float)(Math.PI * 2); if (rollT >= 1) { rollT = -1; roll = 0; } }
+      pitch += (Clamp((pa.Y - pb.Y) / 12 + Clamp(vy / speed * 1.3f, -0.3f, 0.3f) + 0.10f * tight, -0.75f, 0.75f) - pitch) * Ease(dt, 7);
+      // a roll only where the flying calls for one: tipping over a ridge into the dive, or snapping over into a hairpin
+      sinceRoll += dt; bool entering = zone.Kind == Kind.Canyon && Math.Abs(kNow) < 0.002f && Math.Abs(At(now + 7).K) > 0.003f, tips = false;
+      if (zone.Kind == Kind.Canyon) foreach (var b in zone.Bridges) if (b.Over && b.S + 6 > was && b.S + 6 <= flown) tips = true;
+      if (rollT < 0 && sinceRoll > 3.5f && led == 0 && (track == null || track.S[0] - flown > speed * 2.2f) && playing > 0.3f && (tips || entering && !wasEntering) && rnd.Next(3) == 0) { rollT = 0; rolls = 1; rollDir = entering ? Math.Sign(At(now + 7).K) : rnd.Next(2) * 2 - 1; sinceRoll = 0; }
+      wasEntering = entering;
+      if (rollT >= 0) { if (rollT == 0) RollCount++; rollT += dt / (0.45f + 0.42f * rolls); roll = rollDir * Smooth(rollT) * rolls * (float)(Math.PI * 2); if (rollT >= 1) { rollT = -1; roll = 0; } }
 
       Pose(flown, out pos, out heading); pos = pos + Side(heading) * ox + Up * oy;
+      // a barrel roll goes round as well as over; and a wing never dips into the water
+      bool open = zone.Kind != Kind.Tunnel; barrel += ((open ? 3.6f : 0) - barrel) * Ease(dt, 3); pos = pos + Up * (barrel * (1 - Cos(roll))) - Side(heading) * (barrel * Sin(roll));
+      float dip = open ? Math.Max(0, 7.6f * Math.Abs(Sin(bank + roll)) + 1.4f - pos.Y) : 0; lift += (dip - lift) * Ease(dt, dip > lift ? 14 : 3); pos.Y += Math.Max(lift, dip);
+      if (open) low = Math.Min(low, pos.Y - 7.1f * Math.Abs(Sin(bank + roll)));
       float yaw = heading + drift + Clamp(vx / speed, -0.35f, 0.35f) * 0.6f, b2 = bank + roll;
       pf = (Fwd(yaw) * Cos(pitch) + Up * Sin(pitch)).Norm(); var r0 = Side(yaw); var u0 = V3.Cross(pf, r0);
       pr = r0 * Cos(b2) - u0 * Sin(b2); pu = u0 * Cos(b2) + r0 * Sin(b2);
@@ -251,13 +269,16 @@ namespace RetroVis
       bool tightSpot = g != null && g.S < flown + 120;
       camDist += ((tun ? 20 : zone.Kind == Kind.Sea ? 27 : 24) + 3 * energy - camDist) * Ease(dt, 1.4f);
       camUp += ((tun ? (tightSpot ? 1.9f : 3f) : zone.Kind == Kind.Sea ? 6 : 5) - camUp) * Ease(dt, 2.5f);
-      camS = flown - camDist; Pose(camS, out var cp, out float ch); Passed(camS, out float hx, out float hy);
+      Spring(ref surge, ref surgeV, (tun ? 1.8f : 4.5f) * kick * playing, 90, 15, dt);     // the beat kicks it away from us
+      camS = flown - camDist - surge; Pose(camS, out var cp, out float ch); Passed(camS, out float hx, out float hy);
       camSide += ((tun ? 0 : -drift * 10) - camSide) * Ease(dt, 1.8f);       // swings out so the slide shows
       eye = cp + Side(ch) * (hx * (tun ? 1 : 0.8f) + camSide) + Up * (hy + camUp);
       if (!tun && eye.Y < 3) eye.Y = 3;
       Pose(flown + 55, out var ah, out _);
       var aim = pos + Up * (camUp * 0.55f) + (ah + Up * (oy + camUp * 0.55f) - pos - Up * (camUp * 0.55f)) * 0.34f;
-      camRoll += (Clamp(-bank * 0.30f, -0.42f, 0.42f) - camRoll) * Ease(dt, 3.2f);
+      lookUp += ((zone.Kind == Kind.Canyon ? 5.2f * war : 0) - lookUp) * Ease(dt, 1.1f); aim = aim + Up * lookUp;      // leaves room for what goes on up there
+      camRoll += (-0.40f * Sin(Clamp(Turned(bank), -2.2f, 2.2f)) - camRoll) * Ease(dt, 3.2f);
+      if (lookAt != null) { var q = lookAt; float a = q[0] + q[3] * time; eye = pos + ((pf * Cos(a) + pr * Sin(a)) * Cos(q[1]) + pu * Sin(q[1])) * q[2]; aim = pos; }
       ras.Begin(surf, eye, aim, 0.72f - 0.0009f * (speed - 130), camRoll);
     }
 

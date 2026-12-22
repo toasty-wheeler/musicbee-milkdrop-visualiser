@@ -23,14 +23,14 @@ namespace MusicBeePlugin
       mbApi = new MusicBeeApiInterface();
       mbApi.Initialise(apiInterfacePtr);
       about.PluginInfoVersion = PluginInfoVersion;
-      about.Name = "MusicBee Milkdrop Visualiser 3.7";
+      about.Name = "MusicBee Milkdrop Visualiser 3.8";
       about.Description = "MilkDrop 3 and classic Winamp / Windows Media Player style visualisers in tabs, a panel, a Now Playing window or full screen";
       about.Author = "Toasty";
       about.TargetApplication = "Milkdrop Visualiser"; // name shown in the panel layout list
       about.Type = PluginType.PanelView;
       about.VersionMajor = 3;
-      about.VersionMinor = 7;
-      about.Revision = 2;
+      about.VersionMinor = 8;
+      about.Revision = 0;
       about.MinInterfaceVersion = MinInterfaceVersion;
       about.MinApiRevision = MinApiRevision;
       about.ReceiveNotifications = ReceiveNotificationFlags.PlayerEvents;
@@ -169,7 +169,7 @@ namespace MusicBeePlugin
         "Keys:\n  Left / Right  previous / next preset\n  Up / Down  previous / next visualizer\n" +
         "  Space  random\n  A  toggle auto-cycle\n  N  album art and track info on/off\n  T  show song title\n" +
         "  F  full screen (Esc to leave)\n  Double-click the docked panel  open the Now Playing window",
-        "MusicBee Milkdrop Visualiser 3.7");
+        "MusicBee Milkdrop Visualiser 3.8");
       return true;
     }
 

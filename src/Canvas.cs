@@ -165,8 +165,10 @@ namespace RetroVis
       if (cardBmp != IntPtr.Zero) { DeleteObject(cardBmp); cardBmp = IntPtr.Zero; }
     }
 
-    static void Stretch(IntPtr dc, int[] px, int w, int h, bool pixel, int cw, int ch)
+    readonly Upscale upscale = new Upscale();
+    void Stretch(IntPtr dc, int[] px, int w, int h, bool pixel, int cw, int ch)
     {
+      if (!pixel && cw >= w && ch >= h && (cw > w || ch > h) && cw > 0 && ch > 0) { px = upscale.Run(px, w, h, cw, ch); w = cw; h = ch; }
       var bi = new BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
       if (w == cw && h == ch) pixel = true;                              // same size: a plain copy
       SetStretchBltMode(dc, pixel ? 3 /*COLORONCOLOR*/ : 4 /*HALFTONE*/);

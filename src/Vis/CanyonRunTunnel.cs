@@ -9,18 +9,35 @@ namespace RetroVis
   {
     const float Bore = 26; const int Seg = 24;
 
-    // A door across the tunnel. Either a revolver (a drum with one empty chamber, clicking round on every beat)
+    // A door across the tunnel. Either a revolver (a drum with one empty chamber that never stops turning, pushed on by the beat)
     // or a fork (several branches; the doors slam shut one by one until a single way is left).
     sealed class Gate
     {
-      public double S; public bool Split; public int N, Dir, Steps, Way; public float Dist, Hole, Ang, Turn, Len, Since, Flash; public bool Locked;
+      public double S; public bool Split; public int N, Dir, Way; public float Dist, Hole, Ang, Turn, Len, Since, Flash; public bool Locked;
       public float[] Shut; public bool[] Closing;
+      // Or a run of barricades, each shutting exactly half of the tube: where they stand, and which way the open half faces.
+      // Or the blast doors at the way out, which slide shut from both sides just as the plane gets there.
+      public bool Slam, Fan; public bool Plain => Walls == null && !Slam;
+      public float Gap(double at, float speed)                             // half of what is left open
+      {
+        float left = (float)(S - at); if (left > 0) return 3 + (Bore - 3) * Clamp(left / (speed * 2.3f), 0, 1); return left > -36 ? 3 + left / 36 : Math.Max(0, 2 + (left + 36) / 8);
+      }
+      public double[] Walls; public float[] Faces; public double End => S + (Walls != null || Split ? Len : 0) + (Split ? 0 : 16);
+      float Lean(int i) { int a = Math.Max(0, i - 1), b = Math.Min(Walls.Length - 1, i + 1); return (Faces[b] - Faces[a]) / (float)(Walls[b] - Walls[a]); }
+      public float FaceAt(double s)                                        // the way round them, as an angle
+      {
+        int n = Walls.Length; if (s <= S) return Faces[0] - Lean(0) * 60 * (1 - (float)Math.Exp((s - S) / 60)); if (s >= Walls[n - 1]) return Faces[n - 1] + Lean(n - 1) * (float)(s - Walls[n - 1]);
+        int i = 0; while (s >= Walls[i + 1]) i++; float L = (float)(Walls[i + 1] - Walls[i]), t = (float)(s - Walls[i]) / L, t2 = t * t, t3 = t2 * t;
+        return Faces[i] * (2 * t3 - 3 * t2 + 1) + Lean(i) * L * (t3 - 2 * t2 + t) + Faces[i + 1] * (3 * t2 - 2 * t3) + Lean(i + 1) * L * (t3 - t2);
+      }
       public float AngleOf(int k) => Ang + (Dir * Turn + k) * (float)(Math.PI * 2) / N;
       public int Open { get { int n = 0; foreach (bool c in Closing) if (!c) n++; return n; } }
 
       public void Steer(CanyonRun v, ref float x, ref float y, ref float T)
       {
+        if (Walls != null) return;                                         // see Orbit
         float left = (float)(S - v.flown), t = left / v.speed, a;
+        if (Slam) { if (t < 2.6f) { x = y = 0; T = Math.Max(0.3f, t); } return; }
         if (left <= 0) { a = AngleOf(Way); x = Dist * Cos(a); y = Dist * Sin(a); T = 0.25f; if (Split) { float k = Step01(0, 60, -left) * Step01(0, 60, Len + left); x += k * 1.2f * Sin((float)v.flown / 40); y += k * 1.0f * Cos((float)v.flown / 53); } return; }
         if (t > 2.6f) return;
         if (Split)
@@ -28,41 +45,63 @@ namespace RetroVis
           if (Open > 1 && t > 1.0f) { x *= 0.5f; y *= 0.5f; T = 0.9f; return; }              // hold the middle until the way is clear
           a = Ang + Way * (float)(Math.PI * 2) / N;
         }
-        else
-        {
-          // where will the empty chamber be when the drum stops?
-          int more = 0; float wait = t - LockTime; if (!Locked && wait > 0 && v.ears.Conf > 0.3f) more = (int)(Math.Floor(v.ears.BeatPos + 0.03 + wait * v.ears.Bpm / 60) - Math.Floor(v.ears.BeatPos + 0.03));
-          a = Ang + Dir * (Steps + more) * (float)(Math.PI * 2) / N;
-        }
+        else return;                                                       // see Orbit
         x = Dist * Cos(a); y = Dist * Sin(a); T = t;
       }
     }
-    const float LockTime = 0.95f;
 
+    // Through a turning drum: the plane falls in with the empty chamber and circles the tunnel along with it, belly to
+    // the wall, until it is out on the other side.
+    Gate drum; float orbAge, orbT, orbX, orbY, orbVX, orbVY, orbErr, orbRad;
+    bool Orbit(Gate g, float dt, out float lean)
+    {
+      lean = 0; float t = (float)(g.S - flown) / speed; bool walls = g.Walls != null; if (g.Split || g.Slam || t > (walls ? 1.6f : 2.1f)) return false; float early = walls ? 0.15f : 0.30f, hole = walls ? g.FaceAt(flown) : g.AngleOf(0);
+      if (drum != g)
+      {
+        drum = g; orbAge = 0; orbT = Math.Max(0.45f, t - early); orbX = ox; orbY = oy; orbVX = vx; orbVY = vy; orbRad = (float)Math.Sqrt(ox * ox + oy * oy); orbErr = Turned((float)Math.Atan2(oy, ox) - hole);
+        if (!walls && t > 1.25f && rollT < 0) { rollT = 0; rollDir = -Math.Sign(orbErr + 1e-3f); rolls = 1; sinceRoll = 0; }
+      }
+      orbAge += dt; float k = Smooth(orbAge / orbT), a = hole + orbErr * (1 - k), r = Lerp(orbRad, g.Dist, k), w = Smooth(orbAge / Math.Min(0.7f, orbT)), c = Math.Min(orbAge, 0.8f);
+      float nx = Lerp(orbX + orbVX * c, r * Cos(a), w), ny = Lerp(orbY + orbVY * c, r * Sin(a), w); if (dt > 1e-5f) { vx = (nx - ox) / dt; vy = (ny - oy) / dt; } ox = nx; oy = ny; g.Locked = k > 0.97f;
+      float to = (float)Math.Atan2(-Cos(a), -Sin(a)); lean = bank + Turned(to - bank) * w; if (walls) lean += (g.FaceAt(flown + 1) - hole) * speed * -14 / 90 * w; return true;
+    }
+    static float Turned(float a) { a %= (float)(Math.PI * 2); return a > Math.PI ? a - (float)(Math.PI * 2) : a < -Math.PI ? a + (float)(Math.PI * 2) : a; }
+
+    int turnWay = 1;
     void MakeTunnel(Zone z)
     {
       double Snap(double s) => Math.Round(s / Step) * Step; double s0 = z.S0, s = s0 + 400;
-      void Drum(double at) { int n = rnd.Next(3) == 0 ? 5 : 6; z.Gates.Add(new Gate { S = Snap(at), N = n, Dist = n == 5 ? 15f : 16.2f, Hole = n == 5 ? 7.9f : 7.3f, Ang = Rnd(0, 6), Dir = rnd.Next(2) * 2 - 1 }); }
+      void Drum(double at) { int n = rnd.Next(3) == 0 ? 5 : 6; turnWay = -turnWay; z.Gates.Add(new Gate { S = Snap(at), N = n, Dist = n == 5 ? 15f : 16.2f, Hole = n == 5 ? 8.5f : 7.8f, Ang = Rnd(0, 6), Dir = turnWay }); }
       void Fork(double at) { int n = rnd.Next(3, 5); z.Gates.Add(new Gate { S = Snap(at), Split = true, N = n, Dist = n == 3 ? 14 : 15.2f, Hole = n == 3 ? 9.6f : 9f, Ang = n == 3 ? 1.5708f : 0.7854f, Way = rnd.Next(n), Len = 264, Shut = new float[n], Closing = new bool[n] }); }
-      for (int i = 0; i < 4; i++) { Drum(s); s += 250; }
+      void Barricades(int pattern)
+      {
+        // a steady corkscrew; one that turns back halfway; or half turns, over the top and under again
+        int n = pattern == 2 ? 5 : 7; double gap = pattern == 2 ? 168 : 120; float step = (pattern == 2 ? 3.14159f : 1.5708f) * (rnd.Next(2) * 2 - 1), a = rnd.Next(4) * 1.5708f;
+        var g = new Gate { S = Snap(s), Dist = pattern == 2 ? 12 : 13.5f, Walls = new double[n], Faces = new float[n] };
+        for (int i = 0; i < n; i++) { g.Walls[i] = Snap(s + i * gap); g.Faces[i] = a; if (pattern == 1 && i == 3) step = -step; a += step; }
+        g.Len = (float)(g.Walls[n - 1] - g.S); z.Gates.Add(g); s += g.Len + 560;
+      }
+      int first = rnd.Next(3);
+      // about three seconds between one thing and the next
+      Drum(s); s += 520; Barricades(first); MakeFan(z, Snap(s)); s += 420;
       Fork(s + 130); s += 130 + 264;
-      z.Glass0 = Snap(s + 170); z.Glass1 = Snap(z.Glass0 + 960); s = z.Glass1 + 260;
+      z.Glass0 = Snap(s + 170); z.Glass1 = Snap(z.Glass0 + 960); z.Marks["leak"] = z.Glass1 - 620; s = z.Glass1 + 260;
       Fork(s); s += 264 + 260;
-      for (int i = 0; i < 3; i++) { Drum(s); s += 215; }
-      z.S1 = Snap(s + 420); foreach (var g in z.Gates) if (g.Split) g.S = Snap(g.S);
+      s += 260; Barricades((first + 1 + rnd.Next(2)) % 3); Drum(s); s += 460;
+      z.S1 = Snap(s + 420); z.Gates.Add(new Gate { S = z.S1 - 64, Slam = true, Dir = rnd.Next(2) * 2 - 1 }); foreach (var g in z.Gates) if (g.Split) g.S = Snap(g.S);
       z.Height.Add((s0 + 60, 36)); z.Height.Add((z.Glass0 - 60, -62)); z.Height.Add((z.Glass1 + 60, -66)); z.Height.Add((z.S1 - 120, 36));
       double q = s0 + 220; while (q < z.S1 - 700) { bool wide = q > z.Glass0 - 200 && q < z.Glass1; q = AddTurn(z, q, wide ? Rnd(0.35f, 0.5f) : Rnd(0.35f, 0.6f), wide ? 700 : Rnd(420, 560)) + Rnd(20, 90); }
       z.Turns.RemoveAll(t => t.S + t.Len > z.S1 - 250);
       AddTurn(z, z.S1 - 640, 0.42f, 430);                                 // hides the way out until the last moment
     }
 
-    Gate NextGate(double s) { foreach (var z in zones) { if (z.Kind != Kind.Tunnel) continue; foreach (var g in z.Gates) if (g.S + (g.Split ? g.Len : 9) > s) return g.S < s + 1400 ? g : null; } return null; }
+    Gate NextGate(double s) { foreach (var z in zones) { if (z.Kind != Kind.Tunnel) continue; foreach (var g in z.Gates) if (g.End > s) return g.S < s + 1400 ? g : null; } return null; }
 
     void RunGates(float dt)
     {
       foreach (var z in zones) foreach (var g in z.Gates)
         {
-          double left = g.S - flown; if (left > 1100 || left < -400) continue; float t = (float)left / speed; g.Since += dt; g.Flash *= (float)Math.Exp(-dt * 4);
+          double left = g.S - flown; if (left > 1100 || left < -400 || !g.Plain) continue; float t = (float)left / speed; g.Since += dt; g.Flash *= (float)Math.Exp(-dt * 4);
           if (g.Split)
           {
             int open = g.Open;
@@ -74,24 +113,39 @@ namespace RetroVis
           }
           else
           {
-            if (!g.Locked && t < LockTime) { g.Locked = true; g.Flash = 1; }
-            if (!g.Locked && (ears.NewBeat || g.Since > 1.15f)) { g.Steps++; g.Since = 0; }
-            g.Turn += (g.Steps - g.Turn) * Ease(dt, 17);
+            // always turning; every beat gives it a push
+            float beats = Clamp(ears.Bpm, 70, 160) / 60; g.Turn += dt * beats * (0.28f + 0.16f * energy + 0.55f * kick) * (g.Fan ? 1.35f : 1);
           }
         }
     }
 
     // For the tests: how far from the middle of each hole the plane was as it went through, and how well it stayed inside.
     static int doorsMet, doorsHit; static float worstMiss; double lastDoor = -1;
-    public static string DoorLog() => $"{doorsMet} doors, {doorsHit} hit, worst miss {worstMiss:0.0} m; {spans} bridges, closest pass {gap:0.0} m, lowest flight {low:0.0} m";
-    static int spans; static float gap = 99, low = 99;
+    public static string DoorLog() => $"{doorsMet} doors, {doorsHit} hit, worst miss {worstMiss:0.0} m, camera {eyeMiss:0.0} m; {wallsMet} half walls, closest {wallGap:0.0} m, camera {wallCam:0.0} m; {RollCount} rolls; {spans} bridges, closest pass {gap:0.0} m, lowest flight {low:0.0} m; {overs} trestles, camera {ridgeCam:0.0} m above; {slams} blast doors, {squeeze:0.0} m to spare, camera {slamCam:0.0} m; {shots} rounds, nearest {nearest:0.0} m, {dodges} dodges, ships {shipGap:0.0} m; {soaked} waterfalls; {TrickLog()}; war {fired} shots, lowest {warLow:0}, {taken} taken";
+    static int slams; static float squeeze = 99, slamCam = 99; static int overs; static float ridgeCam = 99, shipGap = 999;
+    static int wallsMet; static float wallGap = 99, wallCam = 99; static int spans; static float eyeMiss; public static int RollCount; static float gap = 99, low = 99;
     void CheckDoors(double was)
     {
-      Pose(flown, out var o, out _); if (ZoneAt(flown).Kind != Kind.Tunnel) low = Math.Min(low, o.Y + oy);
-      foreach (var z in zones) foreach (var b in z.Bridges) if (b.S > was && b.S <= flown) { spans++; float y = o.Y + oy, clear = b.Low ? y - b.Y - 2 : b.Y - 2 - y; if (b.Kind == 1) clear = Math.Min(clear, 30 - Math.Abs(ox)); else if (!b.Low) clear = Math.Min(clear, 32 - Math.Abs(ox)); gap = Math.Min(gap, clear); }
+      Pose(flown, out var o, out _); foreach (var z in zones) foreach (var g in z.Gates) if (g.Walls != null) for (int i = 0; i < g.Walls.Length; i++)
+            {
+              float c = Cos(g.Faces[i]), n = Sin(g.Faces[i]); double at = g.Walls[i]; if (at > was && at <= flown) wallsMet++;
+              if (flown > at - 9 && flown < at + 13) { float m = ox * c + oy * n - 7 * Math.Abs(Cos(bank + roll) * c - Sin(bank + roll) * n); wallGap = Math.Min(wallGap, m); if (m < 1) doorsHit++; }      // wing tips too
+              if (camS > at - 3 && camS < at + 6) { Passed(camS, out float hx, out float hy); wallCam = Math.Min(wallCam, hx * c + (hy + camUp) * n); }
+            }
+      foreach (var z in zones) foreach (var b in z.Bridges) if (b.S > was && b.S <= flown) { spans++; float y = pos.Y, clear = !b.Over ? b.Y - 2 - y : Math.Min(y - b.Y - (b.Kind == 5 ? 6 : 1), b.Kind == 6 ? b.Y + WindowHigh - 2 - y : 99); if (b.Kind == 1) clear = Math.Min(clear, 30 - Math.Abs(ox)); else clear = Math.Min(clear, 32 - Math.Abs(ox)); gap = Math.Min(gap, clear); }
+      foreach (var z in zones) foreach (var q in z.Ships) if (Math.Abs(q.S - flown) < 150) { var c = ShipAt(q, out var qf, out var qr, out _); var e = pos - c; shipGap = Math.Min(shipGap, Math.Max(Math.Abs(V3.Dot(e, qf)) - q.Size * 0.5f, Math.Abs(V3.Dot(e, qr)) - q.Size * (q.Big ? 0.128f : 0.05f)) - 7); }
+      foreach (var z in zones) foreach (var g in z.Gates) if (g.Slam)
+          {
+            if (g.S > was && g.S <= flown) slams++; if (flown > g.S - 9 && flown < g.S + 13) { float room = g.Gap(flown, speed) - Math.Abs(ox) - 6.6f * Math.Abs(Cos(bank + roll)) - 1.5f * Math.Abs(Sin(bank + roll)); squeeze = Math.Min(squeeze, room); if (room < 0) doorsHit++; }
+            if (camS > g.S - 2 && camS < g.S + 5) { Passed(camS, out float hx, out _); slamCam = Math.Min(slamCam, g.Gap(flown, speed) - Math.Abs(hx)); }
+          }
+      foreach (var z in zones) foreach (var b in z.Bridges) if (b.Over) { if (b.S > was && b.S <= flown) overs++; if (Math.Abs(camS - b.S) < 9) ridgeCam = Math.Min(ridgeCam, eye.Y - b.Y - (b.Kind == 5 ? 6 : 1)); if (b.Kind == 6 && Math.Abs(camS - b.S) < 9) ridgeCam = Math.Min(ridgeCam, b.Y + WindowHigh - 2 - eye.Y); }
       foreach (var z in zones) foreach (var r in z.Rails) if (flown > r.S0 && flown < r.S1) gap = Math.Min(gap, Math.Abs(ox - (float)RailX(r, flown)) - 1.5f);
-      foreach (var z in zones) foreach (var g in z.Gates) if (g.S > was && g.S <= flown && g.S > lastDoor)
-          { lastDoor = g.S; float a = g.AngleOf(g.Way), dx = ox - g.Dist * Cos(a), dy = oy - g.Dist * Sin(a), d = (float)Math.Sqrt(dx * dx + dy * dy); doorsMet++; worstMiss = Math.Max(worstMiss, d); if (d > 1.5f || g.Split && (g.Open > 1 || g.Closing[g.Way]) || !g.Split && Math.Abs(g.Steps - g.Turn) > 0.03f) doorsHit++; }
+      foreach (var z in zones) foreach (var g in z.Gates) if (g.Plain && g.S > was && g.S <= flown && g.S > lastDoor)
+          { lastDoor = g.S; doorsMet++; if (g.Split && (g.Open > 1 || g.Closing[g.Way])) doorsHit++; }
+      // for as long as any of the plane is in the hole, and then the camera
+      foreach (var z in zones) foreach (var g in z.Gates) if (g.Plain && flown > g.S - 8 && flown < g.S + 15) { float a = g.AngleOf(g.Way), dx = ox - g.Dist * Cos(a), dy = oy - g.Dist * Sin(a), d = (float)Math.Sqrt(dx * dx + dy * dy); worstMiss = Math.Max(worstMiss, d); if (d > 0.7f) doorsHit++; }
+      foreach (var z in zones) foreach (var g in z.Gates) if (g.Plain && camS > g.S - 2 && camS < g.S + 8 && !g.Split) { Passed(camS, out float hx, out float hy); float a = g.AngleOf(0), dx = hx - g.Dist * Cos(a), dy = hy + camUp - g.Dist * Sin(a); eyeMiss = Math.Max(eyeMiss, (float)Math.Sqrt(dx * dx + dy * dy)); }
     }
 
     V3 TunnelTint(double s) => Mix(look.Lamp, look.Lamp2, 0.5f + 0.5f * Sin((float)(s % 100000) / 330));
@@ -113,7 +167,8 @@ namespace RetroVis
         }
       if (i < b) Tube(z, i, b, 0, 0, Bore, 0);
       if (b * Step < z.S1) Cap(b);
-      foreach (var g in z.Gates) if (g.S > camS - 12 && g.S < b * Step) if (g.Split) DrawFork(g); else DrawDrum(g);
+      DrawLeakDamage(z);
+      foreach (var g in z.Gates) if (g.Walls != null) { for (int w = 0; w < g.Walls.Length; w++) if (g.Walls[w] > camS - 8 && g.Walls[w] < b * Step) DrawBarricade(g, w); } else if (g.Slam) { if (g.S > camS - 1 && g.S < b * Step) DrawSlam(g); } else if (g.S > camS - 12 && g.S < b * Step) if (g.Split) DrawFork(g); else if (g.Fan) DrawFan(g); else DrawDrum(g);
     }
 
     void Cap(long i)
@@ -233,6 +288,52 @@ namespace RetroVis
       }
     }
 
+    // Two halves of a blast door sliding together, with the daylight in the gap between them.
+    void DrawSlam(Gate g) { float w = g.Gap(flown, speed); Jaws(g.S, w, 0, w < Bore - 0.05f ? 0.35f + 0.65f * Math.Max(0, Sin(time * 22)) : 0.25f + 0.3f * kick, 5); }
+    void Jaws(double at, float w, float turn, float blink, float thick)
+    {
+      const int I = SkyRaster.TwoSided | SkyRaster.Inside, G = I | SkyRaster.Glowing, N = 14; const float R = Bore + 0.4f; Pose(at, out var o, out float h); var flat = Side(h); var r = flat * Cos(turn) + Up * Sin(turn); var up = Up * Cos(turn) - flat * Sin(turn); var f = Fwd(h); if (!ras.Sees(o, Bore)) return;
+      float high = (float)Math.Sqrt(Math.Max(1, R * R - w * w)); bool moving = w < Bore - 0.05f; var red = new V3(1.5f, 0.18f, 0.10f) * blink; var c = o - f * (thick / 2);
+      Washer(c - f * 0.4f, flat, Bore - 1.7f, Bore, null, red, SkyRaster.Glowing, 36); if (!moving) return; var steel = new V3(0.50f, 0.51f, 0.54f) + new V3(0.25f, 0.03f, 0.02f) * blink;
+      foreach (int s in new[] { -1, 1 })
+      {
+        V3 P(float x, float y, float d = 0) => c + r * (s * x) + up * y + f * d; float Rim(float y) => Math.Max(w, (float)Math.Sqrt(Math.Max(0, R * R - y * y)));
+        for (int i = 0; i < N; i++)
+        {
+          float y0 = Lerp(-high, high, i / (float)N), y1 = Lerp(-high, high, (i + 1) / (float)N), x0 = Rim(y0), x1 = Rim(y1), sh = 0.85f + 0.2f * y0 / R; var l = steel * sh;
+          var a0 = ras.At(P(w, y0), 0, y0 / 16, l.X, l.Y, l.Z); var a1 = ras.At(P(w, y1), 0, y1 / 16, l.X, l.Y, l.Z); var a2 = ras.At(P(x1, y1), (x1 - w) / 16, y1 / 16, l.X * 0.7f, l.Y * 0.7f, l.Z * 0.7f); var a3 = ras.At(P(x0, y0), (x0 - w) / 16, y0 / 16, l.X * 0.7f, l.Y * 0.7f, l.Z * 0.7f); ras.Quad(ref a0, ref a1, ref a2, ref a3, plate, I);
+          // the closing edge: slanted warning stripes in front, the same along its thickness
+          float e0 = Math.Min(x0, w + 2.4f), e1 = Math.Min(x1, w + 2.4f); var paint = i % 2 == 0 ? new V3(0.95f, 0.68f, 0.12f) : new V3(0.10f, 0.10f, 0.11f); paint = paint * (0.7f + 0.3f * blink); Flat(P(w, y0, -0.12f), P(w, y1, -0.12f), P(e1, Math.Min(high, y1 + 2), -0.12f), P(e0, Math.Min(high, y0 + 2), -0.12f), null, paint, I); Flat(P(w, y0), P(w, y1), P(w, y1, thick), P(w, y0, thick), null, paint * 0.75f, I);
+        }
+        Flat(P(w + 2.5f, -high * 0.95f, -0.2f), P(w + 2.5f, high * 0.95f, -0.2f), P(w + 3.1f, high * 0.95f, -0.2f), P(w + 3.1f, -high * 0.95f, -0.2f), null, red, G);
+        // arrows pointing at the gap that is left
+        if (w < Bore - 9) for (int k = -1; k <= 1; k++) for (int q = -1; q <= 1; q += 2) { float y = k * 11, x = w + 4.4f; Flat(P(x, y, -0.2f), P(x + 3, y + q * 3, -0.2f), P(x + 4.6f, y + q * 3, -0.2f), P(x + 1.6f, y, -0.2f), null, red * 0.8f, G); }
+      }
+    }
+
+    // Half of the tube walled off, with arrows that run towards the open half.
+    void DrawBarricade(Gate g, int no)
+    {
+      const int I = SkyRaster.TwoSided | SkyRaster.Inside, G = I | SkyRaster.Glowing, N = 14; const float R = Bore + 0.4f, thick = 5;
+      double at = g.Walls[no]; Pose(at, out var o, out float h); var r = Side(h); var f = Fwd(h); if (!ras.Sees(o, Bore)) return;
+      float a = g.Faces[no], beat = Kick(Math.Max(0, (float)(at - flown)) / 380); var e = r * Cos(a) + Up * Sin(a); var t = Up * Cos(a) - r * Sin(a); var tint = TunnelTint(at);
+      var steel = (no % 2 == 0 ? new V3(0.50f, 0.52f, 0.57f) : new V3(0.42f, 0.44f, 0.50f)) + tint * (0.10f + 0.22f * beat); var warn = new V3(1.4f, 0.42f, 0.10f); var c = o - f * (thick / 2);
+      for (int i = 0; i < N; i++)
+      {
+        float q0 = -1.5708f + i * 3.14159f / N, q1 = q0 + 3.14159f / N, x0 = Sin(q0) * R, x1 = Sin(q1) * R, y0 = -Cos(q0) * R, y1 = -Cos(q1) * R; float sh = 0.8f + 0.25f * (t.Y * x0 + e.Y * y0) / R; var l = steel * sh;
+        var p0 = ras.At(c + t * x0, x0 / 16, 0, l.X * 1.15f, l.Y * 1.15f, l.Z * 1.15f); var p1 = ras.At(c + t * x1, x1 / 16, 0, l.X * 1.15f, l.Y * 1.15f, l.Z * 1.15f); var p2 = ras.At(c + t * x1 + e * y1, x1 / 16, y1 / 16, l.X * 0.7f, l.Y * 0.7f, l.Z * 0.7f); var p3 = ras.At(c + t * x0 + e * y0, x0 / 16, y0 / 16, l.X * 0.7f, l.Y * 0.7f, l.Z * 0.7f);
+        ras.Quad(ref p0, ref p1, ref p2, ref p3, plate, I);
+        // the lip: striped, and lit along the middle
+        var top = i % 2 == 0 ? new V3(0.75f, 0.55f, 0.12f) : new V3(0.12f, 0.12f, 0.13f); Flat(c + t * x0, c + t * x1, c + t * x1 + f * thick, c + t * x0 + f * thick, null, top * (0.6f + 0.6f * beat), I);
+      }
+      var lip = c - f * 0.25f; Flat(lip - t * R, lip + t * R, lip + t * R - e * 1.3f, lip - t * R - e * 1.3f, null, Mix(look.Lamp2, new V3(1, 1, 1), 0.25f * beat) * (0.45f + 1.1f * beat), G);
+      for (int k = 0; k < 3; k++)
+      {
+        float y = -20 + k * 6, on = ((beatNo + no) % 3 + 3) % 3 == k ? 0.35f + 1.0f * kick : 0.22f; var tip = lip + e * (y + 4.5f); var glowing = warn * on;
+        for (int s = -1; s <= 1; s += 2) { var end = lip + e * y + t * (s * 7f); Flat(tip, end, end - e * 2.6f, tip - e * 2.6f, null, glowing, G); }
+      }
+    }
+
     void DrawFork(Gate g)
     {
       if (camS > g.S) return; Pose(g.S, out var o, out float h); var r = Side(h); var f = Fwd(h); if (!ras.Sees(o, Bore)) return; var tint = TunnelTint(g.S);
@@ -292,8 +393,7 @@ namespace RetroVis
           else Boulder(at, big * 0.8f, (int)i * 5 + e, Mul(C(0x7E9088), new V3(0.4f, 0.75f, 0.8f)) * (look.Night ? 0.5f : 0.9f));
         }
       }
-      // a warship that didn't make it
-      if (battleship != null) { double ws = z.Glass0 + 470; if (ws > camS - 60 && ws < camS + InView) { int sd = z.Seed % 2 * 2 - 1; Pose(ws, out var wp, out float wh); var at = wp + Side(wh) * (sd * 78); at.Y = BedY + 14; var fw = (Fwd(wh + 0.5f) + Up * 0.10f).Norm(); var ri = (Side(wh + 0.5f) + Up * (0.42f * sd)).Norm(); var up = V3.Cross(fw, ri); DrawMesh(battleship, at, ri, up, fw, 125, nn => new V3(0.10f, 0.24f, 0.26f) * (0.8f + 0.8f * Math.Max(0, nn.Y)), 0); } }
+      DrawDeep(z);
       DrawFish(z);
     }
 

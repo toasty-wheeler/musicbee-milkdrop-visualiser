@@ -223,6 +223,31 @@ static class Program
       }
       return 0;
     }
+    if (args.Length > 4 && args[0] == "--fullperf")
+    {
+      // The whole frame as on screen: draw, enlarge, copy, with the resolution stepping itself down. width height seconds visualizer [old = Windows' own smooth stretch]
+      int W = int.Parse(args[1]), H = int.Parse(args[2]), secs = int.Parse(args[3]); bool old = args.Length > 5 && args[5] == "old";
+      var e = new Engine(); var fd = new SynthFeed(); e.Analyzer.Feed = fd; e.Select(int.Parse(args[4]), 0, false);
+      var up = new Upscale(); var ts = new System.Collections.Generic.List<double>(); int pw = 0, ph = 0; float dt = 1 / 60f;
+      using (var bmp = new Bitmap(W, H, System.Drawing.Imaging.PixelFormat.Format32bppRgb)) using (var g = Graphics.FromImage(bmp))
+      {
+        var dc = g.GetHdc(); var all = Stopwatch.StartNew(); var sw = new Stopwatch();
+        while (all.Elapsed.TotalSeconds < secs)
+        {
+          fd.T += dt; sw.Restart();
+          var px = e.Render(W, H, dt, out pw, out ph, out _);
+          int bw = pw, bh = ph; bool same = pw == W && ph == H;
+          if (!same && !old) { px = up.Run(px, pw, ph, W, H); bw = W; bh = H; same = true; }
+          var bi = new StretchHeader { Size = 40, W = bw, H = -bh, Planes = 1, Bits = 32 };
+          Gdi.SetStretchBltMode(dc, same ? 3 : 4); Gdi.StretchDIBits(dc, 0, 0, W, H, 0, 0, bw, bh, px, ref bi, 0, 0x00CC0020);
+          double ms = sw.Elapsed.TotalMilliseconds; e.ReportFrame(ms, 144); dt = (float)Math.Min(0.1, ms / 1000);
+          if (all.Elapsed.TotalSeconds > secs * 0.5) ts.Add(ms);
+        }
+        g.ReleaseHdc(dc);
+      }
+      ts.Sort(); Console.WriteLine($"{(IntPtr.Size == 8 ? 64 : 32)}-bit {W}x{H} {(old ? "old" : "new")}: median {ts[ts.Count / 2]:0.0} ms ({1000 / ts[ts.Count / 2]:0} fps), 95% {ts[ts.Count * 95 / 100]:0.0} ms, drawn at {pw}x{ph}");
+      return 0;
+    }
     if (args.Length > 0 && args[0] == "--crperf")
     {
       // Canyon Run: frame times over a whole lap of canyon, tunnel and sea (CR_START picks where it begins); also checks that the plane fits every door
@@ -537,6 +562,14 @@ static class Program
 }
 
 // A little synthetic track: kick drum, bassline, chord pad, hi-hats.
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+struct StretchHeader { public int Size, W, H; public short Planes, Bits; public int Compression, ImageSize, X, Y, Used, Important; }
+static class Gdi
+{
+  [System.Runtime.InteropServices.DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr dc, int mode);
+  [System.Runtime.InteropServices.DllImport("gdi32.dll")] public static extern int StretchDIBits(IntPtr dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh, int[] px, ref StretchHeader bi, int usage, int rop);
+}
+
 sealed class SynthFeed : IAudioFeed
 {
   public double T; public bool RealTime;

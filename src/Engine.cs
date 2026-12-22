@@ -115,9 +115,9 @@ namespace RetroVis
       if (settle < 20) { settle++; frameMs = (float)ms; return; }              // let a new size warm up first
       frameMs += ((float)ms - frameMs) * 0.05f;
       settle++;
-      float budget = 1000f / Math.Max(20, Math.Min(60, fps)) * (Settings.Quality == 2 ? 0.95f : 0.75f);
+      float budget = 1000f / Math.Max(20, Math.Min(60, fps)) * (Settings.Quality == 0 ? 0.75f : 0.95f);
       float want = sharpness;
-      if (frameMs > budget && settle > 40) want = Math.Max(0.25f, Math.Min(sharpness - 0.1f, sharpness * (float)Math.Sqrt(0.85f * budget / frameMs)));
+      if (frameMs > budget && settle > 40) want = Math.Max(Settings.Quality == 0 ? 0.25f : 0.45f, Math.Min(sharpness - 0.1f, sharpness * (float)Math.Sqrt(0.85f * budget / frameMs)));
       else if (sharpness < 1 && settle > 600 && frameMs < budget * 0.55f) want = Math.Min(1f, sharpness + 0.1f);
       if (want != sharpness) { sharpness = want; settle = 0; }
     }

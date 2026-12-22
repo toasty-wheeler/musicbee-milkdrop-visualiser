@@ -37,10 +37,11 @@ namespace RetroVis
   // Everything is queued and drawn by several threads, each looking after its own rows.
   public sealed unsafe class SkyRaster
   {
-    public const int Inside = 1, Glowing = 2, Cut = 4, TwoSided = 8, Additive = 16, Blend = 32;   // Inside: in the tunnel (own haze, no water, no sky)
+    public const int Inside = 1, Glowing = 2, Cut = 4, TwoSided = 8, Additive = 16, Blend = 32, Faint = 64;   // Inside: in the tunnel (own haze, no water, no sky)
     const float Near = 0.6f;
 
     public int W, H; int[] px; float[] zb = new float[1];
+    public int Mark; public float Fade;                 // Mark = Faint: what is queued now is still melting out of the sky, Fade of the way hidden
     public V3 Cam, R, U, Fw; public float F, Cx, Cy;
 
     struct Cmd
@@ -148,7 +149,7 @@ namespace RetroVis
       if (right < 0.5f || left > W - 0.5f || Math.Floor(right - 0.5f) < Math.Ceiling(left - 0.5f)) return;
       if (n == cmds.Length) Array.Resize(ref cmds, n * 2);
       ref Cmd m = ref cmds[n];
-      m.Tex = t; m.Mode = mode; m.Y0 = top; m.Y1 = bot; m.Dens = dens;
+      m.Tex = t; m.Mode = mode | Mark; m.Y0 = top; m.Y1 = bot; m.Dens = dens;
       m.Xa = tx; m.Ya = ty; m.Dl = (lx - tx) / (ly - ty); m.Yb = my; m.Xb = tx; m.D0 = my > ty ? (mx - tx) / (my - ty) : 0; m.Xc = mx; m.D1 = ly > my ? (lx - mx) / (ly - my) : 0;
       m.LongLeft = tx + (my - ty) * m.Dl < mx;
       float k = 1 / area, d1, d2;
@@ -185,7 +186,7 @@ namespace RetroVis
 
     void Run(ref Cmd m, int from, int to, int* p, float* z)
     {
-      int y0 = Math.Max(m.Y0, from), y1 = Math.Min(m.Y1, to - 1), mode = m.Mode, flag = (mode & 3) << 24;
+      int y0 = Math.Max(m.Y0, from), y1 = Math.Min(m.Y1, to - 1), mode = m.Mode, flag = (mode & 3 | (mode & Faint) >> 3) << 24;
       bool see = (mode & (Blend | Additive)) != 0, add = (mode & Additive) != 0, cut = (mode & Cut) != 0; var tex = m.Tex;
       for (int y = y0; y <= y1; y++)
       {
@@ -264,13 +265,13 @@ namespace RetroVis
     public SkyTex Clouds; public float CloudHigh = 900, CloudScale = 1 / 5200f, CloudAmount = 1; public double CloudX, CloudZ; public V3 CloudLit = new V3(1, 1, 1), CloudDark = new V3(0.6f, 0.65f, 0.75f);
     public bool Water; public SkyTex Waves; public double WaveX, WaveZ; public float WaveTime, WaveRough = 0.05f; public V3 WaterDeep, SunDir, SunColor; public float FoamLight = 1;
     V3[] grid = new V3[1]; int gw, gh; const int Cell = 24;
-    readonly int[] fogOut = new int[1024], fogIn = new int[1024]; const float FogStep = 1 / 3f;
+    readonly int[] fogOut = new int[1024], fogIn = new int[1024], fogFar = new int[1024]; public float FarFrom = 850, FarTo = 1230; const float FogStep = 1 / 3f;
 
     public float Haze(float z, bool inside) { float q = z * (inside ? InDensity : OutDensity); return 1 - (float)Math.Exp(-q * q * 1.2f - q * 0.35f); }
 
     public void Air()
     {
-      for (int i = 0; i < 1024; i++) { fogOut[i] = (int)(256 * Haze(i / FogStep, false)); fogIn[i] = (int)(256 * Haze(i / FogStep, true)); }
+      for (int i = 0; i < 1024; i++) { fogOut[i] = (int)(256 * Haze(i / FogStep, false)); fogIn[i] = (int)(256 * Haze(i / FogStep, true)); float k = Math.Max(0, Math.Min(1, (i / FogStep - FarFrom) / (FarTo - FarFrom))); fogFar[i] = 256 - (int)((256 - fogOut[i]) * (1 - k * k * (3 - 2 * k))); }
       gw = W / Cell + 2; gh = H / Cell + 2; if (grid.Length < gw * gh) grid = new V3[gw * gh];
       Parallel.For(0, gh, threads, y => { for (int x = 0; x < gw; x++) grid[y * gw + x] = Backdrop(Ray(x * Cell, y * Cell).Norm()) * 255f; });
       Parallel.For(0, Bands, threads, b => { fixed (int* p = px) fixed (float* z = zb) for (int y = H * b / Bands; y < H * (b + 1) / Bands; y++) AirRow(y, p + y * W, z + y * W); });
@@ -289,7 +290,7 @@ namespace RetroVis
     void AirRow(int y, int* p, float* z)
     {
       int gy = y / Cell, fy = y - gy * Cell; float ty = fy / (float)Cell;
-      int inR = (int)(InsideFog.X * 255), inG = (int)(InsideFog.Y * 255), inB = (int)(InsideFog.Z * 255);
+      int show = 256 - (int)(256 * Fade), inR = (int)(InsideFog.X * 255), inG = (int)(InsideFog.Y * 255), inB = (int)(InsideFog.Z * 255);
       for (int gx = 0; gx * Cell < W; gx++)
       {
         V3 a = grid[gy * gw + gx] * (1 - ty) + grid[(gy + 1) * gw + gx] * ty, b = grid[gy * gw + gx + 1] * (1 - ty) + grid[(gy + 1) * gw + gx + 1] * ty;
@@ -303,9 +304,9 @@ namespace RetroVis
           {
             float iz = z[i];
             if (iz <= 0) { int k = i - x, dith = ((i ^ y) & 1) * 24576 + ((i >> 1 ^ y >> 1) & 1) * 12288; p[i] = Clip(r + dr * k + dith >> 16) << 16 | Clip(g + dg * k + dith >> 16) << 8 | Clip(bl + db * k + dith >> 16); sky = true; continue; }   // speckled a little, so smooth skies have no bands
-            float d = iz - seen; if (d > iz * 0.01f || d < iz * -0.01f) { seen = iz; float far = FogStep / iz; int at = far > 1023 ? 1023 : (int)far; fo = fogOut[at]; fi = fogIn[at]; }
+            float d = iz - seen; if (d > iz * 0.01f || d < iz * -0.01f) { seen = iz; float far = FogStep / iz; int at = far > 1023 ? 1023 : (int)far; fo = fogFar[at]; fi = fogIn[at]; }
             int c = p[i], fl = c >> 24, to, f; if ((fl & Inside) != 0) { f = fi; to = inside; } else { f = fo; to = air; }
-            if ((fl & Glowing) != 0) f = f * 5 >> 3; int q = 256 - f;
+            if ((fl & Glowing) != 0) f = f * 5 >> 3; if ((fl & 8) != 0) { f = 256 - ((256 - f) * show >> 8); sky = true; } int q = 256 - f;
             p[i] = c & ~0xFFFFFF | (int)(((uint)(c & 0xFF00FF) * (uint)q + (uint)(to & 0xFF00FF) * (uint)f >> 8 & 0xFF00FF) | ((uint)(c & 0xFF00) * (uint)q + (uint)(to & 0xFF00) * (uint)f >> 8 & 0xFF00));
           }
         }
@@ -329,10 +330,10 @@ namespace RetroVis
       int pair = W > 1300 ? 2 : 1; du *= pair; dv *= pair;
       for (int x = x0; x < x1; x += pair, u0 += du, v0 += dv)
       {
-        bool a0 = z[x] <= 0, a1 = pair == 2 && x + 1 < x1 && z[x + 1] <= 0; if (!a0 && !a1) continue;
+        bool f0 = (p[x] >> 24 & 8) != 0, f1 = x + 1 < W && (p[x + 1] >> 24 & 8) != 0, a0 = z[x] <= 0 || f0, a1 = pair == 2 && x + 1 < x1 && (z[x + 1] <= 0 || f1); if (!a0 && !a1) continue;
         int c = Tap(m, bits, u0 * s, v0 * s), a = (int)((c >> 24 & 255) * fade); if (a == 0) continue;
         float l = (c >> 16 & 255) / 255f; int r = (int)((CloudDark.X + (CloudLit.X - CloudDark.X) * l) * 255), g = (int)((CloudDark.Y + (CloudLit.Y - CloudDark.Y) * l) * 255), b = (int)((CloudDark.Z + (CloudLit.Z - CloudDark.Z) * l) * 255);
-        if (a0) Over(ref p[x], r, g, b, a, false); if (a1) Over(ref p[x + 1], r, g, b, a, false);
+        if (a0) Over(ref p[x], r, g, b, f0 ? (int)(a * Fade) : a, false); if (a1) Over(ref p[x + 1], r, g, b, f1 ? (int)(a * Fade) : a, false);
       }
     }
 

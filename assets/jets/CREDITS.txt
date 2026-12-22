@@ -1,6 +1,6 @@
 Models used by Canyon Run. All are under Creative Commons Attribution 4.0
-(https://creativecommons.org/licenses/by/4.0/). The jets and the destroyer were modified: parts removed
-(landing gear, missiles, contrails), turned, rescaled, textures reduced. The battleship file is unmodified.
+(https://creativecommons.org/licenses/by/4.0/). The jets were modified: parts removed
+(landing gear, missiles, contrails), turned, rescaled, textures reduced.
 
 white.glb       "Fighter jet" by Kai Xiang (kirikom9000)
                 https://sketchfab.com/3d-models/fighter-jet-36d5b9c904ee4eea9a55ab0eccf7dee8
@@ -10,7 +10,7 @@ black.glb       "Futuristic Jet Plane" by Yash Dushettiwar (Yash-D)
                 https://sketchfab.com/3d-models/futuristic-jet-plane-e74ee75e1aaf42deac16fe11aa4933e5
 red.glb         "Sci Fi Jet Fighter Plane" by Matrix Rex (matrixrex)
                 https://sketchfab.com/3d-models/sci-fi-jet-fighter-plane-2956c1941f8a46b49b2b63f9737a7f99
-destroyer.glb   "USS Zumwalt (DDG-1000)" by Yakudami
-                https://sketchfab.com/3d-models/uss-zumwalt-ddg-1000-f521d9c702284768adeeddef199389a0
-battleship.glb  "Episode 62 - Battleship" by dartuchiwa
-                https://sketchfab.com/3d-models/episode-62-battleship-30945034db6d4a4fa829805cf04dc6cf
+
+XFA-36A         Not a file: modelled in code for this project (src/Vis/CanyonRunGame.cs), as a fan-made likeness of the
+                fictional aircraft from Ace Combat 3 by Namco. The design belongs to Bandai Namco Entertainment, which has
+                no connection with this project. No game files were used.
