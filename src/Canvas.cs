@@ -279,6 +279,11 @@ namespace RetroVis
       titles.Click += (s, e) => { Settings.ShowTitles = !Settings.ShowTitles; Settings.Save(); };
       m.Items.Add(titles);
 
+      var pix = new ToolStripMenuItem("Pixelated look (Night Drive)") { Checked = Settings.Pixels > 0 };
+      foreach (var (name, lines) in new[] { ("Off", 0), ("Fine", 540), ("Medium", 360), ("Medium chunky (default)", 315), ("Chunky", 270) })
+        pix.DropDownItems.Add(new ToolStripMenuItem(name, null, (s, e) => { Settings.Pixels = lines; Settings.Save(); }) { Checked = Settings.Pixels == lines });
+      m.Items.Add(pix);
+
       var q = new ToolStripMenuItem("Quality");
       string[] qn = { "Low (fast)", "Medium", "High" };
       for (int i = 0; i < 3; i++) { int v = i; q.DropDownItems.Add(new ToolStripMenuItem(qn[i], null, (s, e) => { Settings.Quality = v; Settings.Save(); }) { Checked = Settings.Quality == i }); }

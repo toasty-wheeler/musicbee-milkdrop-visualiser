@@ -282,7 +282,8 @@ namespace RetroVis
         {
           float half = 20 + (h >> 6) % 14, lat = side * (half + 62 + (h >> 11) % 35); var r = Right(s.Heading);
           double x = s.X + r.X * lat, z = s.Z + r.Z * lat; bool ok = !NearDeck(x, z, half + 6);
-          for (long k = Math.Max(firstIndex, i - 125); k <= i + 170 && ok; k += 2) { var p = At(k); double dx = p.X - x, dz = p.Z - z, need = half * 1.42 + 24; if (dx * dx + dz * dz < need * need) ok = false; }
+          for (long k = firstIndex; k <= i + 310 && ok; k += 2)    // the road curls back on itself: check all of it that can be seen while this one stands
+          { var p = At(k); double dx = p.X - x, dz = p.Z - z, need = half * 1.42 + 24; if (dx * dx + dz * dz < need * need) ok = false; }
           foreach (var p in pyramids) if (Math.Abs(p.X - x) < p.Half + half + 20 && Math.Abs(p.Z - z) < p.Half + half + 20) ok = false;
           if (!ok) continue;
           pyramids.Add(new Pyramid { I = i, X = x, Z = z, Y = s.Y - 3, Half = half, H = half * 1.35f, Turn = (h >> 17) % 100 / 64f }); break;

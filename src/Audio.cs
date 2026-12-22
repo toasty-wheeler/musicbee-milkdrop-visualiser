@@ -58,6 +58,7 @@ namespace RetroVis
     float bassLong = 0.01f, midLong = 0.01f, trebLong = 0.01f;
     float lastBeat = -10;
     readonly Stopwatch clock = Stopwatch.StartNew();
+    public static double FixedStep; double fixedTime;                       // test hook: time moves by this much a frame, not by the clock
     float synthPhase;
 
     public IAudioFeed Feed;                       // system loopback (or synthetic in the harness)
@@ -74,7 +75,7 @@ namespace RetroVis
 
     public void Update(AudioData a, float dt)
     {
-      a.Time = (float)clock.Elapsed.TotalSeconds;
+      a.Time = (float)(FixedStep > 0 ? fixedTime += FixedStep : clock.Elapsed.TotalSeconds);
       bool playing = IsPlaying == null || SafePlaying();
       bool haveWave = false;
       float sr = 48000;

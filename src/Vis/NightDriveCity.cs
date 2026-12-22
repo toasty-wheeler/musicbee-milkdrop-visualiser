@@ -174,7 +174,7 @@ namespace RetroVis
     void UpdateTrucks(float dt)
     {
       cityTime += dt; truckTimer -= dt;
-      if (truckTimer <= 0 && trucks.Count < 2)
+      if (truckTimer <= 0 && trucks.Count < 2 && racers.Count == 0)
       {
         int dir = rnd.Next(5) < 3 ? -1 : 1;
         float v = dir < 0 ? -9f : 17f;

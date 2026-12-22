@@ -11,6 +11,7 @@ namespace RetroVis
     public static bool AutoCycle = false;
     public static int CycleSeconds = 30;
     public static bool ShowTitles = false;   // song title / visualiser name text over the picture
+    public static int Pixels = 315;       // Night Drive, pixelated look: about how many lines (0 = off)
     public static int Quality = 1;        // 0 low, 1 medium, 2 high
     public static int SourceMode = 0;     // 0 auto, 1 system audio, 2 MusicBee only
     public static int Fps = 0;   // 0 = follow the refresh rate of the monitor the visualizer is on
@@ -40,6 +41,7 @@ namespace RetroVis
             case "song_titles": ShowTitles = n != 0; break;   // (old "show_titles" ignored: now off by default)
             case "show_card": ShowCard = n != 0; break;
             case "milkdrop_exe": MilkDropExe = v.Length > 0 ? v : null; break;
+            case "pixel_lines": Pixels = n <= 0 ? 0 : Math.Max(120, Math.Min(720, n)); break;
             case "quality": Quality = Math.Max(0, Math.Min(2, n)); break;
             case "source": SourceMode = Math.Max(0, Math.Min(2, n)); break;
             case "fps_cap": Fps = n <= 0 ? 0 : Math.Max(20, Math.Min(360, n)); break;   // (old "fps" key ignored: it was never user-set)
@@ -68,7 +70,7 @@ namespace RetroVis
         var lines = new List<string>
         {
           "vis=" + VisIndex, "auto_cycle=" + (AutoCycle ? 1 : 0), "cycle_seconds=" + CycleSeconds,
-          "song_titles=" + (ShowTitles ? 1 : 0), "show_card=" + (ShowCard ? 1 : 0), "quality=" + Quality, "source=" + SourceMode, "fps_cap=" + Fps, "full_monitors=" + FullMonitors, "milk_randomise=" + (MilkRandomise ? 1 : 0), "milk_seconds=" + MilkSeconds, "milkdrop_exe=" + (MilkDropExe ?? ""),
+          "song_titles=" + (ShowTitles ? 1 : 0), "show_card=" + (ShowCard ? 1 : 0), "quality=" + Quality, "pixel_lines=" + Pixels, "source=" + SourceMode, "fps_cap=" + Fps, "full_monitors=" + FullMonitors, "milk_randomise=" + (MilkRandomise ? 1 : 0), "milk_seconds=" + MilkSeconds, "milkdrop_exe=" + (MilkDropExe ?? ""),
           $"window={WindowBounds.X},{WindowBounds.Y},{WindowBounds.Width},{WindowBounds.Height}",
         };
         lock (PresetOf) foreach (var kv in PresetOf) lines.Add("preset." + kv.Key + "=" + kv.Value);

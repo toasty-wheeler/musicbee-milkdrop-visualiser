@@ -14,6 +14,9 @@ namespace RetroVis
     // Width of the fixed render resolution for pixelated ones (height follows the window aspect).
     public virtual int FixedWidth => 0;
 
+    // Same, but given as about how many lines (0 = use FixedWidth); every pixel becomes a whole or half number of screen pixels.
+    public virtual int FixedLines => 0;
+
     // Drawn at the window's own resolution (as far as the CPU keeps up) instead of a small picture scaled up.
     public virtual bool Sharp => false;
     // The picture size changed while this visualizer was running.

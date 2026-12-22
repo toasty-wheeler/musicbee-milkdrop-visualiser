@@ -140,7 +140,8 @@ namespace RetroVis
 
         int rw, rh;
         float aspect = Math.Max(0.2f, Math.Min(5f, clientH / (float)Math.Max(1, clientW)));
-        if (v.Pixelated) { rw = v.FixedWidth; rh = Clamp((int)(rw * aspect), 24, 200); }
+        if (v.Pixelated && v.FixedLines > 0) { double f = Math.Max(1, Math.Round(clientH * 2.0 / v.FixedLines) / 2); rw = Math.Max(8, (int)(clientW / f)); rh = Math.Max(8, (int)(clientH / f)); }
+        else if (v.Pixelated) { rw = v.FixedWidth; rh = Clamp((int)(rw * aspect), 24, 200); }
         else
         {
           int maxW = Settings.Quality == 0 ? 320 : Settings.Quality == 1 ? 480 : 720;
@@ -154,7 +155,7 @@ namespace RetroVis
 
         // Compose: crossfade from the previous visualizer, then overlays.
         if (output.Length != surf.Px.Length) output = new int[surf.Px.Length];
-        Buffer.BlockCopy(surf.Px, 0, output, 0, output.Length * 4);
+        int cw = surf.W * 4; Raster3D.Rows(0, surf.H, (a, b) => Buffer.BlockCopy(surf.Px, a * cw, output, a * cw, (b - a) * cw));
         if (fade < 1)
         {
           fade = Math.Min(1, fade + dt / 1.2f);
