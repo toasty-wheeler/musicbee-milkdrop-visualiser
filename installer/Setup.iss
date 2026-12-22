@@ -3,7 +3,7 @@
 ; (or: iscc /DMilkDropDir="..." installer\Setup.iss after building the plugin in Release)
 
 #define AppName "MusicBee Milkdrop Visualiser"
-#define AppVersion "3.9.0"
+#define AppVersion "3.9.1"
 #ifndef MilkDropDir
   #error Pass /DMilkDropDir="<folder holding 'MilkDrop 3.exe'>"
 #endif

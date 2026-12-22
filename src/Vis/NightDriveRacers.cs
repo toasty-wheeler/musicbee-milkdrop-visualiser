@@ -21,7 +21,7 @@ namespace RetroVis
     const byte KBody = 0, KGlass = 1, KRim = 2, KTyre = 3, KTail = 4;
     static readonly RacerModel[] racerModels = new RacerModel[2]; static bool racersTried;
 
-    // The two car models are not in the public repository (no licence for them). A build without them has no races.
+    // A build without the two car models has no races.
     static bool HaveRivals => RacerCar(0) != null && RacerCar(1) != null;
 
     static RacerModel RacerCar(int which)

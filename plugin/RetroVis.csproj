@@ -7,7 +7,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Optimize>true</Optimize>
-    <Version>3.9.0</Version>
+    <Version>3.9.1</Version>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
