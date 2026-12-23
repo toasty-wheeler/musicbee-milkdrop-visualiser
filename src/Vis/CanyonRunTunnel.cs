@@ -13,7 +13,7 @@ namespace RetroVis
     // or a fork (several branches; the doors slam shut one by one until a single way is left).
     sealed class Gate
     {
-      public double S; public bool Split; public int N, Dir, Way; public float Dist, Hole, Ang, Turn, Len, Since, Flash; public bool Locked;
+      public double S; public bool Split; public int N, Dir, Way; public float Dist, Hole, Ang, Turn, Len, Since, Flash, Turn0, Rate, Pace; public double From; public bool Locked;
       public float[] Shut; public bool[] Closing;
       // Or a run of barricades, each shutting exactly half of the tube: where they stand, and which way the open half faces.
       // Or the blast doors at the way out, which slide shut from both sides just as the plane gets there.
@@ -23,47 +23,80 @@ namespace RetroVis
         float left = (float)(S - at); if (left > 0) return 3 + (Bore - 3) * Clamp(left / (speed * 2.3f), 0, 1); return left > -36 ? 3 + left / 36 : Math.Max(0, 2 + (left + 36) / 8);
       }
       public double[] Walls; public float[] Faces; public double End => S + (Walls != null || Split ? Len : 0) + (Split ? 0 : 16);
-      float Lean(int i) { int a = Math.Max(0, i - 1), b = Math.Min(Walls.Length - 1, i + 1); return (Faces[b] - Faces[a]) / (float)(Walls[b] - Walls[a]); }
-      public float FaceAt(double s)                                        // the way round them, as an angle
-      {
-        int n = Walls.Length; if (s <= S) return Faces[0] - Lean(0) * 60 * (1 - (float)Math.Exp((s - S) / 60)); if (s >= Walls[n - 1]) return Faces[n - 1] + Lean(n - 1) * (float)(s - Walls[n - 1]);
-        int i = 0; while (s >= Walls[i + 1]) i++; float L = (float)(Walls[i + 1] - Walls[i]), t = (float)(s - Walls[i]) / L, t2 = t * t, t3 = t2 * t;
-        return Faces[i] * (2 * t3 - 3 * t2 + 1) + Lean(i) * L * (t3 - 2 * t2 + t) + Faces[i + 1] * (3 * t2 - 2 * t3) + Lean(i + 1) * L * (t3 - t2);
-      }
       public float AngleOf(int k) => Ang + (Dir * Turn + k) * (float)(Math.PI * 2) / N;
       public int Open { get { int n = 0; foreach (bool c in Closing) if (!c) n++; return n; } }
 
       public void Steer(CanyonRun v, ref float x, ref float y, ref float T)
       {
-        if (Walls != null) return;                                         // see Orbit
-        float left = (float)(S - v.flown), t = left / v.speed, a;
+        if (!Slam) return;                                                 // the others: see PickLine
+        float t = (float)(S - v.flown) / v.speed;
         if (Slam) { if (t < 2.6f) { x = y = 0; T = Math.Max(0.3f, t); } return; }
-        if (left <= 0) { a = AngleOf(Way); x = Dist * Cos(a); y = Dist * Sin(a); T = 0.25f; if (Split) { float k = Step01(0, 60, -left) * Step01(0, 60, Len + left); x += k * 1.2f * Sin((float)v.flown / 40); y += k * 1.0f * Cos((float)v.flown / 53); } return; }
-        if (t > 2.6f) return;
-        if (Split)
-        {
-          if (Open > 1 && t > 1.0f) { x *= 0.5f; y *= 0.5f; T = 0.9f; return; }              // hold the middle until the way is clear
-          a = Ang + Way * (float)(Math.PI * 2) / N;
-        }
-        else return;                                                       // see Orbit
-        x = Dist * Cos(a); y = Dist * Sin(a); T = t;
       }
     }
 
-    // Through a turning drum: the plane falls in with the empty chamber and circles the tunnel along with it, belly to
-    // the wall, until it is out on the other side.
-    Gate drum; float orbAge, orbT, orbX, orbY, orbVX, orbVY, orbErr, orbRad;
-    bool Orbit(Gate g, float dt, out float lean)
+    // Through drums, fans and barricades the plane is flown the way a pilot would: look where the gap is going to be, pick one
+    // smooth line from here through it and back to the middle, and bank into every turn of that line.
+    sealed class Line
     {
-      lean = 0; float t = (float)(g.S - flown) / speed; bool walls = g.Walls != null; if (g.Split || g.Slam || t > (walls ? 1.6f : 2.1f)) return false; float early = walls ? 0.15f : 0.30f, hole = walls ? g.FaceAt(flown) : g.AngleOf(0);
-      if (drum != g)
+      public double[] S; public float[] X, Y; float[] mx, my; float dx, dy, over;            // m: how hard the line bends at each point; d: what it takes to leave the bend the plane is in without a jolt
+      public double Last => S[S.Length - 1];
+      // The preset one for a run of barricades: a corkscrew that turns at one steady rate, always past the middle of the open half. Eased into, eased out of.
+      public bool Spin; double w0, w1; float at0, rate, sx, sy, kx, ky, cx, cy; const float Round = 9.2f, Out = 340;
+      public Line(double from, double first, double last, float angle, float rate, float x, float y, float vx, float vy, float bx, float by) { Spin = true; w0 = first; w1 = last; at0 = angle; this.rate = rate; sx = x; sy = y; kx = vx; ky = vy; cx = bx; cy = by; S = new[] { from, last + 20 + Out }; }
+      static float Soft(double q) { float t = Clamp((float)q, 0, 1); return t * t * t * (t * (6 * t - 15) + 10); }
+      public float Hold(double s) => Soft((s - S[0]) / (w0 - 25 - S[0])) * (1 - Soft((s - w1 - 20) / Out));                        // how much of it is the corkscrew
+      public float Phase(double s) => at0 + rate * (float)(s - w0);
+      void Spot(double s, out double x, out double y)
       {
-        drum = g; orbAge = 0; orbT = Math.Max(0.45f, t - early); orbX = ox; orbY = oy; orbVX = vx; orbVY = vy; orbRad = (float)Math.Sqrt(ox * ox + oy * oy); orbErr = Turned((float)Math.Atan2(oy, ox) - hole);
-        if (!walls && t > 1.25f && rollT < 0) { rollT = 0; rollDir = -Math.Sign(orbErr + 1e-3f); rolls = 1; sinceRoll = 0; }
+        double u = s - S[0], keep = 1 - Soft(u / (w0 - 25 - S[0])), go = 110 * (1 - Math.Exp(-u / 110)), ease = 0.5 * u * u * Math.Exp(-Math.Max(0, u) / 45), hold = Hold(s) * (Round + 0.7 * Math.Sin(s / 71)), a = at0 + rate * (s - w0); x = keep * (sx + kx * go + (cx + kx / 110) * ease) + hold * Math.Cos(a); y = keep * (sy + ky * go + (cy + ky / 110) * ease) + hold * Math.Sin(a);
       }
-      orbAge += dt; float k = Smooth(orbAge / orbT), a = hole + orbErr * (1 - k), r = Lerp(orbRad, g.Dist, k), w = Smooth(orbAge / Math.Min(0.7f, orbT)), c = Math.Min(orbAge, 0.8f);
-      float nx = Lerp(orbX + orbVX * c, r * Cos(a), w), ny = Lerp(orbY + orbVY * c, r * Sin(a), w); if (dt > 1e-5f) { vx = (nx - ox) / dt; vy = (ny - oy) / dt; } ox = nx; oy = ny; g.Locked = k > 0.97f;
-      float to = (float)Math.Atan2(-Cos(a), -Sin(a)); lean = bank + Turned(to - bank) * w; if (walls) lean += (g.FaceAt(flown + 1) - hole) * speed * -14 / 90 * w; return true;
+      public Line(double[] s, float[] x, float[] y, float x0, float y0, float bx, float by) { S = s; X = x; Y = y; mx = Bend(x, x0); my = Bend(y, y0); dx = bx - mx[0]; dy = by - my[0]; over = (float)Math.Min(220, s[1] - s[0]); }
+      float[] Bend(float[] v, float slope)                               // a cubic spline: starts along `slope`, ends level
+      {
+        int n = v.Length; var c = new double[n]; var d = new double[n]; var m = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+          double h0 = i > 0 ? S[i] - S[i - 1] : 0, h1 = i < n - 1 ? S[i + 1] - S[i] : 0, left = i > 0 ? (v[i] - v[i - 1]) / h0 : slope, right = i < n - 1 ? (v[i + 1] - v[i]) / h1 : 0, w = 2 * (h0 + h1) - (i > 0 ? h0 * c[i - 1] : 0);
+          c[i] = h1 / w; d[i] = (6 * (right - left) - (i > 0 ? h0 * d[i - 1] : 0)) / w;
+        }
+        for (int i = n - 1; i >= 0; i--) m[i] = (float)(d[i] - (i < n - 1 ? c[i] * m[i + 1] : 0)); return m;
+      }
+      public void At(double s, out float x, out float y, out float ax, out float ay)
+      {
+        if (Spin) { Spot(s, out double x1, out double y1); Spot(s - 3, out double xa, out double ya); Spot(s + 3, out double xb, out double yb); x = (float)x1; y = (float)y1; ax = (float)((xa + xb - 2 * x1) / 9); ay = (float)((ya + yb - 2 * y1) / 9); return; }
+        int i = 0; while (i + 2 < S.Length && s > S[i + 1]) i++; float h = (float)(S[i + 1] - S[i]), b = Clamp((float)(s - S[i]) / h, 0, 1), a = 1 - b, p = (a * a * a - a) * h * h / 6, q = (b * b * b - b) * h * h / 6;
+        x = a * X[i] + b * X[i + 1] + p * mx[i] + q * mx[i + 1]; y = a * Y[i] + b * Y[i + 1] + p * my[i] + q * my[i + 1]; ax = a * mx[i] + b * mx[i + 1]; ay = a * my[i] + b * my[i + 1]; float u = (float)(s - S[0]) / over; if (u >= 1 || u < 0) return; float e = 1 - u, off = 0.5f * u * u * e * e * e * over * over, pull = e * e * e - 6 * u * e * e + 3 * u * u * e; x += dx * off; y += dy * off; ax += dx * pull; ay += dy * pull;
+      }
+    }
+    Gate drum; Line line; float leanTo, bendX, bendY;                      // bend: how hard the plane's own line bends right now
+    void PickLine(Gate g, float dt)
+    {
+      if (g.Walls != null) { line = new Line(flown - speed * dt, g.Walls[0] + 2, g.Walls[g.Walls.Length - 1] + 2, g.Faces[0], (g.Faces[g.Faces.Length - 1] - g.Faces[0]) / (float)(g.Walls[g.Walls.Length - 1] - g.Walls[0]), ox, oy, vx / speed, vy / speed, bendX, bendY); leanTo = bank; return; }
+      var s = new List<double> { flown - speed * dt }; var x = new List<float> { ox }; var y = new List<float> { oy }; void Via(double at, float px, float py) { if (at > s[s.Count - 1] + 5) { s.Add(at); x.Add(px); y.Add(py); } }
+      // halfway there it is halfway over, so it does not swing out the other side first
+      void Half(double at, float px, float py) { double d = at - flown; if (d < 160) return; float mx = (ox + vx / speed * 50 + px) / 2, my = (oy + vy / speed * 50 + py) / 2, r = (float)Math.Sqrt(mx * mx + my * my); if (r > 13) { mx *= 13 / r; my *= 13 / r; } Via(flown + d / 2, mx, my); }
+      if (g.Split) { float a = g.AngleOf(g.Way), px = g.Dist * Cos(a), py = g.Dist * Sin(a); Half(g.S - 12, px, py); foreach (float d in new[] { -12f, 8f, 70f, 140f, g.Len - 60, g.Len + 4 }) Via(g.S + d, px, py); }
+      else
+      {
+        // the drum keeps the pace it has now, so it is plain where the empty chamber will be
+        g.From = flown; g.Turn0 = g.Turn; g.Rate = g.Pace / speed; foreach (float d in new[] { -70f, -8f, 15f, 80f }) { float r = g.Dist * (d < -10 ? 0.93f : d > 20 ? 0.90f : 1); float a = g.Ang + g.Dir * (g.Turn0 + g.Rate * (float)(g.S + d - flown)) * (float)(Math.PI * 2) / g.N; if (d < -10) Half(g.S + d, r * Cos(a), r * Sin(a)); Via(g.S + d, r * Cos(a), r * Sin(a)); }
+      }
+      float ex = x[x.Count - 1], ey = y[y.Count - 1]; Via(s[s.Count - 1] + 340, ex * 0.1f, ey * 0.1f); line = new Line(s.ToArray(), x.ToArray(), y.ToArray(), vx / speed, vy / speed, bendX, bendY); leanTo = bank;
+    }
+    bool Swoop(Gate g, float dt, out float lean)
+    {
+      lean = 0; float t = g == null ? 99 : (float)(g.S - flown) / speed;
+      if (g != null && !g.Slam && drum != g)
+      {
+        // a roll for the fun of it, if there is time and room
+        if (g.Walls == null && !g.Split && t < 3.5f && t > 3.3f && rollT < 0 && sinceRoll > 3.5f && playing > 0.3f && ox * ox + oy * oy < 64) { rollT = 0; rollDir = rnd.Next(2) * 2 - 1; rolls = 1; sinceRoll = 0; }
+        if (t < (g.Split ? 2.1f : g.Walls != null ? 2.5f : 2.3f)) { drum = g; PickLine(g, dt); }
+      }
+      if (line != null && flown > line.Last) line = null; if (line == null) return false; if (g != null && g == drum && g.Walls == null && !g.Split) g.Locked = t < 0.35f;
+      line.At(flown, out float x, out float y, out float ax, out float ay); if (dt > 1e-5f) { vx = (x - ox) / dt; vy = (y - oy) / dt; } ox = x; oy = y; bendX = ax; bendY = ay;
+      // the wings lean so that lift points where the line is about to bend: first the bank, then the turn. When it hardly bends, that is up
+      line.At(Math.Min(line.Last, flown + speed * 0.16f), out _, out _, out ax, out ay);
+      ax = ax * speed * speed + At((long)(flown / Step)).K * 2600; ay = ay * speed * speed + 17; if (line.Spin) { double s = flown + speed * 0.16f; float w = line.Hold(s), a = line.Phase(s); ax = ax * (1 - w) - Cos(a) * 60 * w; ay = ay * (1 - w) - Sin(a) * 60 * w; } float force = (float)Math.Sqrt(ax * ax + ay * ay); leanTo += Turned((float)Math.Atan2(ax, ay) - leanTo) * Ease(dt, 11 * Clamp(force / 16, 0, 1)); lean = bank + Turned(leanTo - bank); return true;
     }
     static float Turned(float a) { a %= (float)(Math.PI * 2); return a > Math.PI ? a - (float)(Math.PI * 2) : a < -Math.PI ? a + (float)(Math.PI * 2) : a; }
 
@@ -75,17 +108,17 @@ namespace RetroVis
       void Fork(double at) { int n = rnd.Next(3, 5); z.Gates.Add(new Gate { S = Snap(at), Split = true, N = n, Dist = n == 3 ? 14 : 15.2f, Hole = n == 3 ? 9.6f : 9f, Ang = n == 3 ? 1.5708f : 0.7854f, Way = rnd.Next(n), Len = 264, Shut = new float[n], Closing = new bool[n] }); }
       void Barricades(int pattern)
       {
-        // a steady corkscrew; one that turns back halfway; or half turns, over the top and under again
-        int n = pattern == 2 ? 5 : 7; double gap = pattern == 2 ? 168 : 120; float step = (pattern == 2 ? 3.14159f : 1.5708f) * (rnd.Next(2) * 2 - 1), a = rnd.Next(4) * 1.5708f;
-        var g = new Gate { S = Snap(s), Dist = pattern == 2 ? 12 : 13.5f, Walls = new double[n], Faces = new float[n] };
-        for (int i = 0; i < n; i++) { g.Walls[i] = Snap(s + i * gap); g.Faces[i] = a; if (pattern == 1 && i == 3) step = -step; a += step; }
+        // a corkscrew: in quarter turns, in quick sixths, or in half turns. It starts beside the plane, so the roll into it and out of it begins and ends upright
+        int n = pattern == 0 ? 7 : pattern == 1 ? 10 : 4; double gap = pattern == 0 ? 116 : pattern == 1 ? 86 : 196; int way = rnd.Next(2) * 2 - 1; float step = way * (pattern == 0 ? 1.5708f : pattern == 1 ? 1.0472f : 3.14159f), a = way > 0 ? 0 : 3.14159f;
+        var g = new Gate { S = Snap(s), Dist = 12, Walls = new double[n], Faces = new float[n] };
+        for (int i = 0; i < n; i++) { g.Walls[i] = Snap(s + i * gap); g.Faces[i] = a + step * i; }
         g.Len = (float)(g.Walls[n - 1] - g.S); z.Gates.Add(g); s += g.Len + 560;
       }
       int first = rnd.Next(3);
       // about three seconds between one thing and the next
       Drum(s); s += 520; Barricades(first); MakeFan(z, Snap(s)); s += 420;
       Fork(s + 130); s += 130 + 264;
-      z.Glass0 = Snap(s + 170); z.Glass1 = Snap(z.Glass0 + 960); z.Marks["leak"] = z.Glass1 - 620; s = z.Glass1 + 260;
+      z.Glass0 = Snap(s + 170); z.Glass1 = Snap(z.Glass0 + 1100); z.Marks["jelly"] = z.Glass0 + 330; z.Marks["leak"] = z.Glass1 - 620; s = z.Glass1 + 260;
       Fork(s); s += 264 + 260;
       s += 260; Barricades((first + 1 + rnd.Next(2)) % 3); Drum(s); s += 460;
       z.S1 = Snap(s + 420); z.Gates.Add(new Gate { S = z.S1 - 64, Slam = true, Dir = rnd.Next(2) * 2 - 1 }); foreach (var g in z.Gates) if (g.Split) g.S = Snap(g.S);
@@ -105,7 +138,7 @@ namespace RetroVis
           if (g.Split)
           {
             int open = g.Open;
-            if (open > 1 && t < 1.1f + (open - 1) * Math.Max(0.33f, Math.Min(0.75f, 60 / ears.Bpm)) && (ears.NewBeat && g.Since > 0.3f || t < 0.9f + (open - 1) * 0.32f && g.Since > 0.12f || t < 0.85f))
+            if (open > 1 && t < 2.0f + (open - 1) * Math.Max(0.33f, Math.Min(0.75f, 60 / ears.Bpm)) && (ears.NewBeat && g.Since > 0.3f || t < 1.8f + (open - 1) * 0.32f && g.Since > 0.12f || t < 1.6f))
             {
               int k; do k = rnd.Next(g.N); while (k == g.Way || g.Closing[k]); g.Closing[k] = true; g.Since = 0; g.Flash = 1;
             }
@@ -114,19 +147,30 @@ namespace RetroVis
           else
           {
             // always turning; every beat gives it a push
-            float beats = Clamp(ears.Bpm, 70, 160) / 60; g.Turn += dt * beats * (0.28f + 0.16f * energy + 0.55f * kick) * (g.Fan ? 1.35f : 1);
+            float beats = Clamp(ears.Bpm, 70, 160) / 60; float make = beats * (g.Fan ? 0.95f : 1); g.Pace = make * (0.44f + 0.16f * energy); if (g.Rate > 0) g.Turn = g.Turn0 + g.Rate * (float)(flown - g.From); else g.Turn += dt * make * (0.28f + 0.16f * energy + 0.55f * kick);
           }
         }
     }
 
     // For the tests: how far from the middle of each hole the plane was as it went through, and how well it stayed inside.
     static int doorsMet, doorsHit; static float worstMiss; double lastDoor = -1;
-    public static string DoorLog() => $"{doorsMet} doors, {doorsHit} hit, worst miss {worstMiss:0.0} m, camera {eyeMiss:0.0} m; {wallsMet} half walls, closest {wallGap:0.0} m, camera {wallCam:0.0} m; {RollCount} rolls; {spans} bridges, closest pass {gap:0.0} m, lowest flight {low:0.0} m; {overs} trestles, camera {ridgeCam:0.0} m above; {slams} blast doors, {squeeze:0.0} m to spare, camera {slamCam:0.0} m; {shots} rounds, nearest {nearest:0.0} m, {dodges} dodges, ships {shipGap:0.0} m; {soaked} waterfalls; {TrickLog()}; war {fired} shots, lowest {warLow:0}, {taken} taken";
+    public static string DoorLog() => $"{FeelLog()}; {doorsMet} doors, {doorsHit} hit, worst miss {worstMiss:0.0} m, camera {eyeMiss:0.0} m; {wallsMet} half walls, closest {wallGap:0.0} m, camera {wallCam:0.0} m; {RollCount} rolls; wing tips {tubeRoom:0.0} m from the tunnel wall at the closest, {tubeAt}; {spans} bridges, closest pass {gap:0.0} m, lowest flight {low:0.0} m; {overs} trestles, camera {ridgeCam:0.0} m above; {slams} blast doors, {squeeze:0.0} m to spare, camera {slamCam:0.0} m; {shots} rounds, nearest {nearest:0.0} m, {dodges} dodges, ships {shipGap:0.0} m; {soaked} waterfalls; {TrickLog()}; war {fired} shots, lowest {warLow:0}, {taken} taken";
+    // How it feels to sit in it, in the tunnel: sideways pull, how fast that changes, and how fast it rolls. The middle, the worst twentieth and the peak of each.
+    static readonly List<float>[] feel = { new List<float>(), new List<float>(), new List<float>() }; float feelVx, feelVy, feelAx, feelAy;
+    void Feel(Zone z, float dt)
+    {
+      if (dt < 1e-5f) return; float k = Ease(dt, 25), px = feelVx, py = feelVy; feelVx += (vx - feelVx) * k; feelVy += (vy - feelVy) * k; float ax = (feelVx - px) / dt, ay = (feelVy - py) / dt, jx = ax - feelAx, jy = ay - feelAy; feelAx = ax; feelAy = ay; if (z.Kind != Kind.Tunnel || flown < z.S0 + 100 || flown > z.S1 - 100 || feel[0].Count > 60000) return;
+      if (Environment.GetEnvironmentVariable("CR_FEEL") == "1" && (ax * ax + ay * ay > 6000)) { var q = NextGate(flown - 200); Console.WriteLine($"HARD {Math.Sqrt(ax * ax + ay * ay):0} at {(q == null ? 0 : flown - q.S):0} {(q == null ? "-" : q.Walls != null ? "walls" : q.Split ? "fork" : q.Slam ? "slam" : q.Fan ? "fan" : "drum")} line {line != null} from start {flown - z.S0:0} ox {ox:0.0} oy {oy:0.0}"); }
+      feel[0].Add((float)Math.Sqrt(ax * ax + ay * ay)); feel[1].Add((float)Math.Sqrt(jx * jx + jy * jy) / dt); feel[2].Add(Math.Abs(bankV));
+    }
+    public static string FeelLog() { string s = ""; for (int i = 0; i < 3; i++) { var l = feel[i]; if (l.Count == 0) continue; l.Sort(); s += $"{(i == 0 ? "pull" : i == 1 ? ", change" : ", roll rate")} {l[l.Count / 2]:0.0}/{l[l.Count * 95 / 100]:0.0}/{l[l.Count - 1]:0.0}"; } return s; }
+    static float tubeRoom = 99; static string tubeAt = "";
     static int slams; static float squeeze = 99, slamCam = 99; static int overs; static float ridgeCam = 99, shipGap = 999;
     static int wallsMet; static float wallGap = 99, wallCam = 99; static int spans; static float eyeMiss; public static int RollCount; static float gap = 99, low = 99;
     void CheckDoors(double was)
     {
-      Pose(flown, out var o, out _); foreach (var z in zones) foreach (var g in z.Gates) if (g.Walls != null) for (int i = 0; i < g.Walls.Length; i++)
+      Pose(flown, out var o, out float oh); { var z = ZoneAt(flown); bool fork = false; if (z.Kind == Kind.Tunnel && flown > z.S0 + 30 && flown < z.S1 - 30) { string by = "open tunnel"; foreach (var g in z.Gates) { if (g.Split && flown > g.S - 5 && flown < g.S + g.Len + 12) fork = true; if (flown > g.S - 330 && flown < g.End + 330) by = (g.Walls != null ? "barricades" : g.Fan ? "fan" : g.Slam ? "blast doors" : g.Split ? "fork" : "drum") + $" {flown - g.S:0} m, plane {Math.Sqrt(ox * ox + oy * oy):0.0} m out"; } if (!fork) foreach (int k in new[] { -1, 1 }) { var tip = pos + pr * (k * jet.Tip.X * jet.Long) - o; float x = V3.Dot(tip, Side(oh)), room = Bore - (float)Math.Sqrt(x * x + tip.Y * tip.Y); if (room < tubeRoom) { tubeRoom = room; tubeAt = by; } } } }
+      foreach (var z in zones) foreach (var g in z.Gates) if (g.Walls != null) for (int i = 0; i < g.Walls.Length; i++)
             {
               float c = Cos(g.Faces[i]), n = Sin(g.Faces[i]); double at = g.Walls[i]; if (at > was && at <= flown) wallsMet++;
               if (flown > at - 9 && flown < at + 13) { float m = ox * c + oy * n - 7 * Math.Abs(Cos(bank + roll) * c - Sin(bank + roll) * n); wallGap = Math.Min(wallGap, m); if (m < 1) doorsHit++; }      // wing tips too

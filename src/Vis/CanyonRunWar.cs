@@ -21,7 +21,7 @@ namespace RetroVis
       bool Free(double s)
       {
         bool Off(double a, double b) => s < a - 110 || s > b + 110; Pose(s - 70, out _, out float h0); Pose(s + 70, out _, out float h1); if (Math.Abs(Turned(h1 - h0)) > 0.55f) return false;
-        return (z.Wader == null || Math.Abs(s - z.Wader.Base) > 170) && (z.Dam == null || Math.Abs(s - z.Dam.S) > 110) && (z.Slot == null || Off(z.Slot.S0, z.Slot.S1)) && (z.Race == null || Off(z.Race.Portal, z.Race.End)) && (z.Falls == null || Off(z.Falls.S0 - 190, z.Falls.S1)) && (z.Slide == null || Off(z.Slide.S - 40, z.Slide.S + 40));
+        return (z.Wader == null || Math.Abs(s - z.Wader.Base) > 170) && (z.Dam == null || Math.Abs(s - z.Dam.S) > 110) && (z.Slot == null || Off(z.Slot.S0, z.Slot.S1)) && (z.Race == null || Off(z.Race.Portal, z.Race.Out)) && (z.Falls == null || Off(z.Falls.S0 - 190, z.Falls.S1)) && (z.Slide == null || Off(z.Slide.S - 40, z.Slide.S + 40));
       }
       // set down just beyond where the haze ends, as we come along
       if (z.NextWalker == 0) { z.NextWalker = Math.Max(z.S0 + 480, camS + 60); z.WalkerSide = rnd.Next(2) * 2 - 1; }

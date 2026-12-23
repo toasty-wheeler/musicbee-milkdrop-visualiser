@@ -29,8 +29,8 @@ namespace MusicBeePlugin
       about.TargetApplication = "Milkdrop Visualiser"; // name shown in the panel layout list
       about.Type = PluginType.PanelView;
       about.VersionMajor = 3;
-      about.VersionMinor = 9;
-      about.Revision = 1;
+      about.VersionMinor = 10;
+      about.Revision = 0;
       about.MinInterfaceVersion = MinInterfaceVersion;
       about.MinApiRevision = MinApiRevision;
       about.ReceiveNotifications = ReceiveNotificationFlags.PlayerEvents;

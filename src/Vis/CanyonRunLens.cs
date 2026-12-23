@@ -28,6 +28,7 @@ namespace RetroVis
         }
       foreach (var z in zones) if (z.Kind == Kind.Tunnel && LeakAt(z) > lensS && LeakAt(z) <= camS) { soaked++; Splash(200, 0); }
       foreach (var z in zones) if (z.Dam != null && z.Dam.S - 20 > lensS && z.Dam.S - 20 <= camS) Splash(150, 0.25f);
+      foreach (var z in zones) if (z.Leap > lensS && z.Leap <= camS) Splash(170, 0.1f);
       lensS = camS;
       float air = Clamp(speed / 150, 0.35f, 1.3f); for (int i = drops.Count - 1; i >= 0; i--) { var d = drops[i]; d.Wait -= dt * air; if (d.Wait < 0) { d.V += dt * air * (1.3f + 45 * d.Size); d.R += d.V * dt; } drops[i] = d; if (d.R > 1.25f) drops.RemoveAt(i); }
     }

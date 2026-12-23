@@ -69,7 +69,7 @@ namespace RetroVis
       public readonly List<(double S, float Len, float Angle)> Turns = new List<(double, float, float)>();
       public readonly List<(double S, float Y)> Height = new List<(double, float)>();
       public readonly List<Bridge> Bridges = new List<Bridge>(); public readonly List<Rail> Rails = new List<Rail>(); public readonly List<Spire> Spires = new List<Spire>();
-      public readonly List<Track> Tracks = new List<Track>(); public readonly Dictionary<string, double> Marks = new Dictionary<string, double>(); public Slot Slot; public readonly List<Walker> Walkers = new List<Walker>(); public double NextWalker; public int WalkerSide, WalkerNo; public Slide Slide; public Falls Falls; public Wreckage TrainFall; public Dam Dam; public Walker Wader; public double Carrier; public readonly List<Mine> Mines = new List<Mine>(); public Race Race;
+      public readonly List<Track> Tracks = new List<Track>(); public readonly Dictionary<string, double> Marks = new Dictionary<string, double>(); public Slot Slot; public readonly List<Walker> Walkers = new List<Walker>(); public double NextWalker; public int WalkerSide, WalkerNo; public Slide Slide; public Falls Falls; public Wreckage TrainFall; public Dam Dam; public Walker Wader; public double Carrier; public readonly List<Mine> Mines = new List<Mine>(); public Race Race; public Heads Heads; public double Leap;
       public readonly List<Gate> Gates = new List<Gate>(); public double Glass0, Glass1; public readonly List<Ship> Ships = new List<Ship>(); public readonly List<Puff> Puffs = new List<Puff>();
       public float K(double s) { float k = 0; foreach (var t in Turns) if (s > t.S && s < t.S + t.Len) { float q = Sin((float)((s - t.S) / t.Len * Math.PI)); k += 2 * t.Angle / t.Len * q * q; } return k; }
       public float Y(double s)
@@ -193,6 +193,7 @@ namespace RetroVis
     void Fly(float dt)
     {
       var zone = ZoneAt(flown); float want = Lerp(52, 128 + 62 * energy + (zone.Kind == Kind.Sea ? 26 : 0), playing);      // no music: it idles along
+      if (Racing(zone)) want = Lerp(52, 150, playing);       // one steady pace beside the trains
       speed += (want - speed) * Ease(dt, 0.8f);
       double was = flown; flown += speed * dt;
       At((long)((flown + 1500) / Step));
@@ -220,24 +221,26 @@ namespace RetroVis
         foreach (var q in zone.Ships) if (q.S > flown - 110 && q.S < flown + 190) { float keep = Math.Abs(q.X) - (q.Size * (0.5f * Math.Abs(Sin(q.Turn)) + (q.Big ? 0.13f : 0.06f)) + 12); tx = q.X > 0 ? Math.Min(tx, keep) : Math.Max(tx, -keep); }
         if (flown > zone.S1 - 420) { tx = ty = 0; T = Math.Max(0.5f, (float)(zone.S1 - 60 - flown) / speed); }
       }
-      else { tx = slide * 0.6f + 5 * (Noise((float)(flown / 210), 1) * 2 - 1); ty = 4 * (Noise((float)(flown / 170), 2) * 2 - 1); T = 0.9f; if (flown > zone.S1 - 200 || flown < zone.S0 + 60) { tx = ty = 0; T = 0.6f; } }
+      else { tx = slide * 0.6f + 5 * (Noise((float)(flown / 560), 1) * 2 - 1); ty = 4 * (Noise((float)(flown / 470), 2) * 2 - 1); T = 1.5f; if (flown > zone.S1 - 200 || flown < zone.S0 + 60) { tx = ty = 0; T = 1.1f; } }
       if (g != null) g.Steer(this, ref tx, ref ty, ref T);
-      bool orbit = false; float lean2 = 0; if (g != null) orbit = Orbit(g, dt, out lean2);
+      bool orbit = false; float lean2 = 0; orbit = Swoop(g, dt, out lean2);
       var track = NextTrack(zone, g); int led = 0; if (track != null) { led = track.Follow(this, dt, out float l3); if (led == 2) { orbit = true; lean2 = l3; } }
       T = Math.Max(T, 0.05f);
       float ax = Clamp(6 * (tx - ox) / (T * T) - 4 * vx / T, -420, 420), ay = Clamp(6 * (ty - oy) / (T * T) - 4 * vy / T, -420, 420);
       if (T > 0.8f) { float hard = zone.Kind == Kind.Sea && dodging > 0 ? 2.1f : 1; ax = Clamp(ax, -70 * hard, 70 * hard); ay = Clamp(ay, -45 * hard, 45 * hard); }
+      if (zone.Kind == Kind.Tunnel && !orbit && T > 0.8f) { float w = Ease(dt, 6), b = speed * speed; ax = bendX * b + (ax - bendX * b) * w; ay = bendY * b + (ay - bendY * b) * w; }      // the stick is moved, not thrown
+      if (!orbit) { bendX = ax / (speed * speed); bendY = ay / (speed * speed); }
       int sub = Math.Max(1, (int)(dt / 0.004f)); float h = dt / sub;
       if (led == 1) ax = trackPull; else if (orbit) ax = 0; else if (T <= 0.8f) for (int i = 0; i < sub; i++) { float q = Math.Max(0.03f, T - i * h); vx += Clamp(6 * (tx - ox) / (q * q) - 4 * vx / q, -420, 420) * h; vy += Clamp(6 * (ty - oy) / (q * q) - 4 * vy / q, -420, 420) * h; ox += vx * h; oy += vy * h; }
       else { vx += ax * dt; vy += ay * dt; ox += vx * dt; oy += vy * dt; }
       for (long i = (long)(was / Step) + 1; i <= now + 3; i++) { var n = At(i); n.Ox = ox; n.Oy = oy; }
-      CheckDoors(was); CheckTricks(was);
+      CheckTricks(was);
 
       // Attitude: leans into bends and side-steps; in tight turns the nose swings in and the tail slides out.
       float tight = Clamp(Math.Abs(k) * 135, 0, 1), lean = Clamp(k * 175 + ax * 0.0085f, -1.45f, 1.45f), pace = Clamp(speed / 125, 0.4f, 1); lean *= pace;
-      if (g != null && g.Slam) lean = Lerp(lean, g.Dir * 1.5708f, Step01(1.35f, 0.8f, (float)(g.S - flown) / speed));      // on its side through the last gap
+      if (g != null && g.Slam) lean = Lerp(lean, g.Dir * 1.5708f, Step01(1.9f, 0.8f, (float)(g.S - flown) / speed));      // on its side through the last gap
       if (orbit) lean = lean2; else { float turns = (float)Math.Round((bank - lean) / (Math.PI * 2)) * (float)(Math.PI * 2); bank -= turns; }
-      Spring(ref bank, ref bankV, lean, orbit ? 90 : 52, orbit ? 14 : 10.5f, dt);
+      Spring(ref bank, ref bankV, lean, orbit ? 80 : 52, orbit ? 15 : 10.5f, dt); Feel(zone, dt);
       float slip = (orbit ? 0.3f : 1) * Clamp(k * 78, -0.8f, 0.8f) * (0.45f + 0.55f * tight) * (0.8f + 0.45f * energy + 0.12f * kick) * pace;
       Spring(ref drift, ref driftV, slip, 26, 7f, dt);
       Pose(flown + 6, out var pa, out _); Pose(flown - 6, out var pb, out _);
@@ -252,12 +255,13 @@ namespace RetroVis
       Pose(flown, out pos, out heading); pos = pos + Side(heading) * ox + Up * oy;
       // a barrel roll goes round as well as over; and a wing never dips into the water
       bool open = zone.Kind != Kind.Tunnel; barrel += ((open ? 3.6f : 0) - barrel) * Ease(dt, 3); pos = pos + Up * (barrel * (1 - Cos(roll))) - Side(heading) * (barrel * Sin(roll));
-      float dip = open ? Math.Max(0, 7.6f * Math.Abs(Sin(bank + roll)) + 1.4f - pos.Y) : 0; lift += (dip - lift) * Ease(dt, dip > lift ? 14 : 3); pos.Y += Math.Max(lift, dip);
+      bool overRails = OverRails(flown); float dip = open ? Math.Max(0, 7.6f * Math.Abs(Sin(bank + roll)) + 1.4f + (overRails ? 3.3f : 0) - pos.Y) : 0; lift += (dip - lift) * Ease(dt, dip > lift ? 14 : 3); pos.Y += Math.Max(lift, dip);
       if (open) low = Math.Min(low, pos.Y - 7.1f * Math.Abs(Sin(bank + roll)));
       float yaw = heading + drift + Clamp(vx / speed, -0.35f, 0.35f) * 0.6f, b2 = bank + roll;
       pf = (Fwd(yaw) * Cos(pitch) + Up * Sin(pitch)).Norm(); var r0 = Side(yaw); var u0 = V3.Cross(pf, r0);
       pr = r0 * Cos(b2) - u0 * Sin(b2); pu = u0 * Cos(b2) + r0 * Sin(b2);
       bool inside = zone.Kind == Kind.Tunnel; if (wasInside && !inside) glare = 1; wasInside = inside; glare *= (float)Math.Exp(-dt * 2.2f);
+      if (jet != null) CheckDoors(was);
       g_ = Clamp(Math.Abs(k) * 135 + Math.Abs(ax) * 0.004f, 0, 1.3f);
     }
     V3 pos, pf, pr, pu, eye; float heading, g_;                            // g_: how hard it is turning

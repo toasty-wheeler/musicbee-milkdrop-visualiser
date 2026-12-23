@@ -17,17 +17,17 @@ namespace RetroVis
       for (int i = 0; i < turns; i++)
       {
         bool tight = i % 2 == 0;                                          // a hairpin, then a long sweep to breathe
-        double e = tight ? AddTurn(z, s, Rnd(1.0f, 1.5f), Rnd(125, 150)) : AddTurn(z, s, Rnd(0.5f, 0.8f), Rnd(300, 380));
+        double e = i == 4 ? MakeHeads(z, s) : tight ? AddTurn(z, s, Rnd(1.0f, 1.5f), Rnd(125, 150)) : AddTurn(z, s, Rnd(0.5f, 0.8f), Rnd(300, 380));
         double gap = Rnd(230, 360);
         // the straights with something special in them
         if (i == 1) { gap = 520; MakeSlot(z, e + 250); kept.Add((e + 210, e + 390)); }
-        if (i == 5) { gap = 1130; MakeRace(z, e + 60); kept.Add((e + 20, e + 1060)); }
+        if (i == 5) { gap = 1260; MakeRace(z, e + 60); kept.Add((e + 20, e + 1190)); }
         if (i == 3) { gap = 640; MakeSlide(z, e + 400, side); kept.Add((e + 120, e + 520)); }
         if (i == 2) { gap = 640; MakeTrainFall(z, e + 360, side); kept.Add((e + 100, e + 520)); }
-        if (i == 4) { gap = 700; MakeWader(z, e + 380); kept.Add((e + 80, e + 560)); }
+        if (i == 4) { gap = 700; kept.Add((s - 100, e + 60)); MakeWader(z, e + 380); kept.Add((e + 80, e + 560)); }
         if (i == 6) { gap = 760; MakeDam(z, e + 420); kept.Add((e + 100, e + 660)); }
         if (i == 7) { gap = 880; MakeFalls(z, e + 380, side); kept.Add((e + 30, e + 820)); }
-        for (double q = s + 40; q < e; q += Rnd(90, 170)) z.Spires.Add(new Spire { S = q, Side = rnd.Next(2) * 2 - 1, Look = rnd.Next(1000), Tall = Rnd(38, 88) });
+        if (i != 4) for (double q = s + 40; q < e; q += Rnd(90, 170)) z.Spires.Add(new Spire { S = q, Side = rnd.Next(2) * 2 - 1, Look = rnd.Next(1000), Tall = Rnd(38, 88) });
         s = e + gap;
       }
       z.S1 = Math.Ceiling((s + 420) / Step) * Step;
@@ -47,7 +47,7 @@ namespace RetroVis
         bool next = !over || rnd.Next(6) == 0; at += over && next ? 250 : over ? Rnd(230, 290) : Rnd(260, 380); if (over && next) z.Height.Add((at - 125, Rnd(18, 26))); over = next;
       }
       z.Height.Add((z.S1 - 400, 9)); z.Height.Add((z.S1 - 60, 36));
-      foreach (var k in kept) { bool race = k.B - k.A > 1000, slot = k.B - k.A < 200; z.Height.Add((k.A, slot ? 20 : 8)); z.Height.Add((k.B, slot ? 20 : race ? 10 : 9)); if (race) z.Height.Add((k.B - 340, 10)); }
+      foreach (var k in kept) { bool race = k.B - k.A > 1000, slot = k.B - k.A < 200; z.Height.Add((k.A, slot ? 20 : 8)); z.Height.Add((k.B, slot ? 20 : race ? 10 : 9)); if (race) { z.Height.Add((k.A + 90, 10)); z.Height.Add((k.B - 150, 10)); } }
       z.Height.Sort((p, q) => p.S.CompareTo(q.S)); z.Tracks.Sort((p, q) => p.S[0].CompareTo(q.S[0]));
       // monorails: two long stretches, on different sides
       z.Rails.Add(new Rail { S0 = z.S0 + 160, S1 = z.Slide.S - 230, Side = side, Y = 15.5f }); z.Rails.Add(new Rail { S0 = z.Dam.S + 170, S1 = z.S1 - 420, Side = -side, Y = 16 });
@@ -56,7 +56,7 @@ namespace RetroVis
     // ---------------- the walls ----------------
     const int Rows = 14; static readonly float[] rowUp = { 0, 0, 0, 0, 0.10f, 0.27f, 0.42f, 0.46f, 0.66f, 0.80f, 0.84f, 1, 1.03f, 1.05f }, rowOut = { 0, 0, 0, 0, 6, 8, 10, 23, 26, 28, 42, 45, 78, 170 }, rowHang = { 0, 0, 0, 0, 0, 0, 4, 13, 27, 31, 40, 33, 20, 0 }, rowBulge = { 0, 0, 0, 0, 0.3f, 0.6f, 0.75f, 0.6f, 1, 1.05f, 0.7f, 0.85f, 0.7f, 0.3f };
 
-    float Half(double s, int side) => 41 + 11 * Noise((float)(s / 170), side * 7 + 40);
+    float Half(double s, int side) => 41 + 11 * Noise((float)(s / 170), side * 7 + 40) + 22 * Alcove(s, side) - 19 * Headland(s, side) * (0.6f + 0.8f * Noise((float)(s / 170), side * 7 + 40));
     float Tall(double s, int side) => 105 + 75 * Noise((float)(s / 310), side * 3 + 50);
 
     void Shape(Node n)
@@ -69,6 +69,7 @@ namespace RetroVis
         if (k == 0) n.HalfL = half; else n.HalfR = half;
         float ridge = 1 - Math.Abs(Noise(s / 47, side * 11 + 20) * 2 - 1); ridge = ridge * ridge * 17 + 7 * Noise(s / 19, side * 5 + 70);
         float hang = Smooth((Noise(s / 74, side * 13 + 90) - 0.42f) * 3.2f);                // stretches where the upper cliff leans out over the river
+        { float bare = 1 - Math.Max(Alcove(n.S, side), 0.8f * Headland(n.S, side)); hang *= bare; ridge *= bare; }
         float inner = n.K * side > 0 ? 0.9f / Math.Abs(n.K) : 9999;          // on the inside of a tight bend the land can't reach past the bend's centre
         for (int j = 0; j < Rows; j++)
         {
@@ -328,23 +329,24 @@ namespace RetroVis
     }
 
     float SteamAt(Bridge b) => (float)((b.TrainAt + 400 + time * 15) % 330) - 130;
-    void SteamTrain(Bridge b, float Y, Func<float, float, float, V3> P) { float at = SteamAt(b); if (at > -110 && at < 190) Steam(at, 5, Y, P); }
-    // An old engine with its tender and wagons: its front is at `at` along the line P.
-    void Steam(float at, int cars, float Y, Func<float, float, float, V3> P)
-    {
-      var black = new V3(0.13f, 0.13f, 0.15f); var red = new V3(0.62f, 0.14f, 0.10f); var brass = new V3(0.95f, 0.70f, 0.28f);
-      void Box(float x0, float x1, float y0, float y1, float wide, V3 c, SkyTex t = null) => Beam(P(at + x0, Y + (y0 + y1) / 2, 0), P(at + x1, Y + (y0 + y1) / 2, 0), wide, y1 - y0, t, c, 5);
-      for (int j = 0; j < 8; j++) { float a0 = j * 0.7854f, a1 = a0 + 0.7854f; var n = P(0, Sin((a0 + a1) / 2), Cos((a0 + a1) / 2)) - P(0, 0, 0); var c = Mul(black * 1.5f, Light(n)) + look.Sun * (0.10f * Math.Max(0, n.Y)); V3 Q(float x, float a) => P(at + x, Y + 2.5f + 1.15f * Sin(a), 1.15f * Cos(a)); Flat(Q(-9.5f, a0), Q(-9.5f, a1), Q(-1, a1), Q(-1, a0), null, c, SkyRaster.TwoSided); var hub = P(at - 1, Y + 2.5f, 0); Flat(hub, Q(-1, a0), Q(-1, a1), hub, null, black, SkyRaster.TwoSided); }
-      Box(-13, -9.5f, 0.9f, 4.4f, 2.9f, red); Box(-13.4f, -9.1f, 4.4f, 4.7f, 3.3f, black); Box(-13, -0.4f, 0.8f, 1.2f, 2.6f, red); for (int k = 0; k < 5; k++) Box(-10.6f + k * 2.1f, -9.1f + k * 2.1f, 0, 1.5f, 2.3f, black);
-      Beam(P(at - 2.1f, Y + 3.4f, 0), P(at - 2.1f, Y + 5, 0), 0.7f, 0.7f, null, black); Beam(P(at - 2.1f, Y + 4.6f, 0), P(at - 2.1f, Y + 5.3f, 0), 1.3f, 1.3f, null, black); Beam(P(at - 5, Y + 3.5f, 0), P(at - 5, Y + 4.2f, 0), 0.8f, 0.8f, null, brass); Beam(P(at - 7.4f, Y + 3.5f, 0), P(at - 7.4f, Y + 4.1f, 0), 0.7f, 0.7f, null, brass);
-      Beam(P(at - 1.2f, Y + 4, 0), P(at - 0.5f, Y + 4, 0), 0.8f, 0.8f, null, new V3(1.4f, 1.15f, 0.7f) * (0.7f + 0.6f * kick), 12, SkyRaster.Glowing, 1, false); Flat(P(at - 0.4f, Y + 1.2f, -1.4f), P(at - 0.4f, Y + 1.2f, 1.4f), P(at + 1.3f, Y + 0.1f, 0.2f), P(at + 1.3f, Y + 0.1f, -0.2f), null, red, SkyRaster.TwoSided);
-      Box(-20, -14, 0.8f, 3, 2.7f, black * 1.3f); for (int k = 0; k < cars; k++) { float x = -21 - k * 11.5f; Box(x - 10.5f, x, 0.9f, k == cars - 1 ? 3.8f : 4.2f, 2.9f, k == cars - 1 ? red : k % 2 == 0 ? new V3(0.48f, 0.25f, 0.17f) : new V3(0.42f, 0.38f, 0.30f), wood); Box(x - 10.8f, x + 0.3f, k == cars - 1 ? 3.8f : 4.2f, k == cars - 1 ? 4 : 4.4f, 3.1f, black * 1.5f); Box(x - 9.5f, x - 7.5f, 0, 0.9f, 2, black); Box(x - 3, x - 1, 0, 0.9f, 2, black); }
-    }
-
+    void SteamTrain(Bridge b, float Y, Func<float, float, float, V3> P) { float at = SteamAt(b); if (at > -110 && at < 190) Steam((int)b.TrainAt, at, 5, Y, time * 15, P); }
     // What hangs in the air at the crossings: the engine's smoke, and the great waterfall.
     void DrawCrossings(Zone z)
     {
-      if (z.Race != null && flown < z.Race.Portal + 100 && flown > z.Race.S0 - 500) { double nose = flown + Lead(z.Race); for (int e = 0; e < 14; e++) { float t = (time * 0.7f + e / 14f) % 1; double s = nose - 2.1 - t * 70; if (nose < z.Race.Portal && s > camS + 2) Bill(LineAt(z.Race, s, 9 + 11 * (float)Math.Sqrt(t), z.Race.Side * 5 * t), 1.4f + 5 * t, 1.4f + 5 * t, puff, (look.Sky + look.Sun * 0.4f) * 0.75f, 0.6f * (1 - t) * Math.Min(1, t * 12) * Clamp((float)(s - camS - 9) / 16, 0, 1), false, e * 2); } }
+      if (z.Race != null && flown < z.Race.Out && flown > z.Race.S0 - 500)
+      {
+        var q = z.Race; double nose = flown + Lead(q), met = Oncoming(q);
+        void Smoke(double at, int way, int track)
+        {
+          for (int e = 0; e < 14; e++)
+          {
+            float t = (time * 0.7f + e / 14f) % 1; double s = at - way * (2.9 + t * 70); if (s < camS + 2 || s > camS + 900) continue; float rock = InRock(s), up = Math.Min(10.8f + 11 * (float)Math.Sqrt(t), rock > 0 ? 15 - 1.5f * t : 99);
+            Bill(LineAt(q, s, up, track * Rails2 + q.Side * 5 * t * (1 - rock)), 1.4f + 5 * t, 1.4f + (5 - 3 * rock) * t, puff, (look.Sky + look.Sun * 0.4f) * (0.75f - 0.5f * rock), 0.6f * (1 - t) * Math.Min(1, t * 12) * Clamp((float)(s - camS - 9) / 16, 0, 1), false, e * 2);
+          }
+        }
+        Smoke(nose, 1, q.Side); Smoke(met, -1, -q.Side);
+        if (met > camS + 6 && met < camS + 900 && met < q.Out) { foreach (var eyeAt in locos == null ? new V3[0] : locos[1 - (z.Seed & 1)].Lamps) { var lamp = LineAt(q, met - eyeAt.Z * BigTrain - 0.15, 3.1f + eyeAt.Y * BigTrain, -q.Side * Rails2 - eyeAt.X * BigTrain); float size = locos[1 - (z.Seed & 1)].Lamps.Length > 1 ? 0.5f : 0.85f, near = 1 + 1.2f * Clamp(1 - (float)(met - camS) / 220, 0, 1); var c = new V3(1.5f, 1.2f, 0.75f); near *= size; Bill(lamp, 2.2f * near, 2.2f * near, glow, c * 1.3f, 1, true, 0, false); Bill(lamp, 9 * near, 6 * near, glow, c, 0.55f, true, 0, false); } }
+      }
       if (z.Slide != null && z.Slide.S > camS - 30 && z.Slide.S < camS + 1000) SlideSpray(z.Slide);
       if (z.Falls != null && z.Falls.S1 > camS - 30 && z.Falls.S0 < camS + 900) DrawFallingWater(z, z.Falls);
       foreach (var b in z.Bridges)

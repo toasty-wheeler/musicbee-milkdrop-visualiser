@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace RetroVis
 {
   // More trouble on the way. In the canyon: a train pouring off a broken bridge, a walker wading up the river, a dam that bursts.
-  // At sea: a minefield, and a carrier with its hangar open at both ends. All of it runs by how far off the plane still is.
+  // At sea: a minefield, and a great wrecked catamaran to fly under. All of it runs by how far off the plane still is.
   public sealed partial class CanyonRun
   {
     // ---------------- the train that comes down ----------------
@@ -111,6 +111,7 @@ namespace RetroVis
         if (z.Dam != null && !z.Dam.Gone && flown > z.Dam.S - 350 && flown < z.Dam.S) { z.Dam.Gone = true; Pose(z.Dam.S - 14, out var o, out _); o.Y = HoleY; Blast(o, 34, 0); }
         if (z.Mines.Count > 0) RunMines(z, dt);
       }
+      RunHeads(dt);
     }
     void ShotAt(double s, float y, float size)
     {
@@ -119,13 +120,16 @@ namespace RetroVis
 
     // ---------------- mines ----------------
     sealed class Mine { public double S; public float X, Age = -1, Look; }
-    static readonly double[] seaS = { 560, 690, 850, 1010, 1150, 1875 }; static readonly float[] seaX = { 0, 10, -10, 8, 0, 0 };
-    const float CarrierA = 1450, CarrierB = 1860, HangarHalf = 27, HangarFloor = 7.5f, HangarTop = 35;
+    // A slalom in long, easy curves; the field is sown thick everywhere but along it.
+    static readonly double[] seaS = { 430, 620, 830, 1040, 1250, 1400, 1900 }; static readonly float[] seaX = { 0, 11, -12, 12, -10, 0, 0 };
     void MakeSeaHazards(Zone z)
     {
-      var s = new double[seaS.Length]; for (int i = 0; i < s.Length; i++) s[i] = z.S0 + seaS[i]; z.Tracks.Add(new Track { S = s, X = (float[])seaX.Clone(), Y = new float[s.Length] }); z.Carrier = z.S0 + CarrierA; z.Marks["mines"] = z.S0 + 420; z.Marks["carrier"] = z.S0 + 1100;
-      float Way(float d) { int i = 0; while (i + 2 < seaS.Length && d >= seaS[i + 1]) i++; return Lerp(seaX[i], seaX[i + 1], Smooth(Clamp((float)((d - seaS[i]) / (seaS[i + 1] - seaS[i])), 0, 1))); }
-      for (int i = 0; i < 30; i++) { float d = 620 + i * 15.5f + Rnd(-5, 5), sd = i % 2 * 2 - 1, off = i % 4 < 2 ? Rnd(21, 27) : Rnd(30, 52); z.Mines.Add(new Mine { S = z.S0 + d, X = Way(d) + sd * off, Look = Rnd(0, 9) }); }
+      var s = new double[seaS.Length]; for (int i = 0; i < s.Length; i++) s[i] = z.S0 + seaS[i]; z.Tracks.Add(new Track { S = s, X = (float[])seaX.Clone(), Y = new float[s.Length] }); z.Carrier = z.S0 + CarrierA; z.Marks["mines"] = z.S0 + 260; z.Marks["carrier"] = z.S0 + 1000;
+      float Way(float d) { if (d < seaS[0]) return 0; int i = 0; while (i + 2 < seaS.Length && d >= seaS[i + 1]) i++; return Lerp(seaX[i], seaX[i + 1], Smooth(Clamp((float)((d - seaS[i]) / (seaS[i + 1] - seaS[i])), 0, 1))); }
+      for (int i = 0; i < 900 && z.Mines.Count < 135; i++)
+      {
+        float d = Rnd(400, 1385), x = rnd.Next(3) > 0 ? Rnd(-46, 46) : Rnd(-88, 88); bool near = d > 1180 && Math.Abs(x) > 34; for (float e = -14; e <= 14; e += 7) near |= Math.Abs(x - Way(d + e)) < 17.5f; foreach (var m in z.Mines) near |= Math.Abs(m.S - z.S0 - d) < 13 && Math.Abs(m.X - x) < 13; if (!near) z.Mines.Add(new Mine { S = z.S0 + d, X = x, Look = Rnd(0, 9) });
+      }
     }
     V3 MineAt(Mine m) { var p = On(m.S, m.X, 0); p.Y = 0.7f + 0.5f * Sin(time * 1.3f + m.Look); return p; }
     void RunMines(Zone z, float dt)
@@ -139,7 +143,7 @@ namespace RetroVis
       foreach (var m in z.Mines)
       {
         if (m.Age >= 0 || m.S < camS || m.S > camS + 700) continue; var p = MineAt(m); if (!ras.Sees(p, 5)) continue; var c = new V3(0.42f, 0.36f, 0.33f); float a = m.Look + 0.2f * Sin(time + m.Look); var x = Side(a); var y = Fwd(a);
-        MakeGrime(); Slab(p - Up * 2.3f, p, x, y, 1.0f, 1.0f, 2.4f, 2.4f, grime, c); Slab(p, p + Up * 2.3f, x, y, 2.4f, 2.4f, 1.0f, 1.0f, grime, c); for (int i = 0; i < 6; i++) { float b = i * 1.047f; var d = (x * Cos(b) + y * Sin(b) + Up * (i % 2 == 0 ? 0.7f : 0.1f)).Norm(); Slab(p + d * 1.9f, p + d * 3.5f, V3.Cross(d, Up).Norm(), V3.Cross(d, V3.Cross(d, Up).Norm()), 0.22f, 0.22f, 0.32f, 0.32f, null, c * 0.6f); }
+        MakeGrime(); Slab(p - Up * 2.3f, p, x, y, 1.0f, 1.0f, 2.4f, 2.4f, grime, c); Slab(p, p + Up * 2.3f, x, y, 2.4f, 2.4f, 1.0f, 1.0f, grime, c); if (m.S < camS + 330) for (int i = 0; i < 6; i++) { float b = i * 1.047f; var d = (x * Cos(b) + y * Sin(b) + Up * (i % 2 == 0 ? 0.7f : 0.1f)).Norm(); Slab(p + d * 1.9f, p + d * 3.5f, V3.Cross(d, Up).Norm(), V3.Cross(d, V3.Cross(d, Up).Norm()), 0.22f, 0.22f, 0.32f, 0.32f, null, c * 0.6f); }
         Slab(p + Up * 2.3f, p + Up * 3.1f, x, y, 0.45f, 0.45f, 0.3f, 0.3f, null, new V3(1.9f, 0.25f, 0.12f) * ((time * 1.5f + m.Look) % 1 < 0.3f ? 1.2f : 0.3f), false);
       }
     }
@@ -153,41 +157,11 @@ namespace RetroVis
       }
     }
 
-    // ---------------- the carrier ----------------
-    void DrawCarrier(Zone z)
-    {
-      double s0 = z.Carrier, s1 = s0 + (CarrierB - CarrierA); if (s1 < camS - 60 || s0 > camS + OutView) return; Pose((s0 + s1) / 2, out var o, out float h); o.Y = 0; var r = Side(h); var f = Fwd(h); if (!ras.Sees(o, 260)) return; const float L = (CarrierB - CarrierA) / 2, H = HangarHalf, F0 = HangarFloor, T = HangarTop; const int M = SkyRaster.TwoSided;
-      V3 P(float x, float y, float d) => o + r * x + Up * y + f * d; var hull = new V3(0.42f, 0.46f, 0.53f); var dark = new V3(0.24f, 0.26f, 0.31f);
-      void Q(V3 a, V3 b, V3 c, V3 d, V3 n, V3 col, SkyTex t, float m) => Flat(a, b, c, d, t, Mul(col, Light(n)), M, 0, 0, (b - a).Length() / m, (d - a).Length() / m);
-      const int Seg = 10; for (int i = 0; i < Seg; i++)
-      {
-        float a = Lerp(-L, L, i / (float)Seg), b = Lerp(-L, L, (i + 1) / (float)Seg), mid = (a + b) / 2, t = Kick(Math.Max(0, (float)((s0 + s1) / 2 + mid - flown)) / 500); if ((float)((s0 + s1) / 2 + b - camS) < -10) continue;
-        float wa = Out(a), wb = Out(b); foreach (int s in new[] { -1, 1 })
-        {
-          // outside: flared sides up to the overhanging deck; inside: walls with a port to the sea in every other bay
-          Q(P(s * wa * 0.86f, -3, a), P(s * wb * 0.86f, -3, b), P(s * wb, 20, b), P(s * wa, 20, a), r * s, hull, plate, 26); Q(P(s * wa, 20, a), P(s * wb, 20, b), P(s * (wb + 9), 37, b), P(s * (wa + 9), 37, a), (r * s - Up * 0.6f).Norm(), dark, plate, 26); Flat(P(s * (wa + 0.3f), 20.6f, a), P(s * (wb + 0.3f), 20.6f, b), P(s * (wb + 0.3f), 19.6f, b), P(s * (wa + 0.3f), 19.6f, a), null, new V3(0.35f, 0.95f, 1.35f) * (0.4f + 0.8f * t), M | SkyRaster.Glowing);
-          var wall = (look.Sky * 0.30f + look.Lamp * 0.10f) * (0.8f + 0.5f * t); Flat(P(s * H, F0, a), P(s * H, F0, b), P(s * H, T, b), P(s * H, T, a), panel, wall, M, 0, 0, (b - a) / 20, 1.4f); Beam(P(s * (H - 0.8f), F0, a), P(s * (H - 0.8f), T, a), 1.6f, 1.6f, plate, dark, 10); Flat(P(s * (H - 0.3f), F0 + 9, a + 3), P(s * (H - 0.3f), F0 + 9, b - 3), P(s * (H - 0.3f), F0 + 10.2f, b - 3), P(s * (H - 0.3f), F0 + 10.2f, a + 3), null, look.Lamp2 * (0.25f + 1.2f * t), M | SkyRaster.Glowing);
-          Flat(P(s * 11, T - 0.3f, a + 3), P(s * 11, T - 0.3f, b - 3), P(s * 13, T - 0.3f, b - 3), P(s * 13, T - 0.3f, a + 3), null, new V3(1.2f, 1.2f, 1.1f) * (0.5f + 0.9f * t), M | SkyRaster.Glowing); Flat(P(s * 12, F0 + 0.1f, a), P(s * 12, F0 + 0.1f, b), P(s * 12.7f, F0 + 0.1f, b), P(s * 12.7f, F0 + 0.1f, a), null, new V3(1.0f, 0.75f, 0.15f) * (0.35f + 0.6f * t), M | SkyRaster.Glowing);
-        }
-        var floor = (look.Sky * 0.36f + look.Lamp2 * 0.05f) * (0.8f + 0.3f * t); Flat(P(-H, F0, a), P(H, F0, a), P(H, F0, b), P(-H, F0, b), panel, floor, M, 0, 0, 2.4f, (b - a) / 22); Flat(P(-H, T, a), P(H, T, a), P(H, T, b), P(-H, T, b), panel, floor * 0.7f, M, 0, 0, 2.4f, (b - a) / 22); Q(P(-wa - 9, 41, a), P(wa + 9, 41, a), P(wb + 9, 41, b), P(-wb - 9, 41, b), Up, dark, plate, 30); foreach (int s in new[] { -1, 1 }) Q(P(s * (wa + 9), 37, a), P(s * (wb + 9), 37, b), P(s * (wb + 9), 41, b), P(s * (wa + 9), 41, a), r * s, hull, plate, 26); Beam(P(-H, T - 1, a), P(H, T - 1, a), 1.6f, 2, plate, dark, 10);
-        if (i % 2 == 0) Flat(P(-0.6f, 41.2f, a + 6), P(0.6f, 41.2f, a + 6), P(0.6f, 41.2f, b - 6), P(-0.6f, 41.2f, b - 6), null, new V3(1.1f, 1.1f, 1.0f) * (0.3f + 0.7f * t), M | SkyRaster.Glowing);
-      }
-      foreach (int e in new[] { -1, 1 })
-      {
-        // the ends: a frame round the opening, striped lamps on it
-        float d = e * L, w = Out(d); var n = f * e; foreach (int s in new[] { -1, 1 }) { Q(P(s * H, -3, d), P(s * w * 0.86f, -3, d), P(s * w, 20, d), P(s * H, 20, d), n, hull, plate, 26); Q(P(s * H, 20, d), P(s * w, 20, d), P(s * (w + 9), 37, d), P(s * H, 37, d), n, hull, plate, 26); Beam(P(s * (H + 1), F0, d + e), P(s * (H + 1), T, d + e), 2.2f, 2.2f, plate, new V3(0.9f, 0.62f, 0.12f), 6); }
-        Q(P(-H, -3, d), P(H, -3, d), P(H, F0, d), P(-H, F0, d), n, hull, plate, 26); Q(P(-w - 9, T, d), P(w + 9, T, d), P(w + 9, 41, d), P(-w - 9, 41, d), n, hull, plate, 26); for (int i = 0; i < 12; i++) { float x = Lerp(-H, H, (i + 0.5f) / 12); bool on = ((i - beatNo) % 4 + 4) % 4 == 0; Beam(P(x - 1.3f, T + 2.6f, d + e * 0.6f), P(x + 1.3f, T + 2.6f, d + e * 0.6f), 0.6f, 1.1f, null, (e < 0 ? new V3(0.3f, 1.4f, 0.5f) : look.Lamp) * (on ? 1.2f : 0.3f), 12, SkyRaster.Glowing, 1, false); }
-      }
-      // the island on deck, and what is parked above and below
-      Beam(P(33, 41, 30), P(33, 62, 26), 14, 44, plate, hull, 26); Beam(P(33, 62, 24), P(33, 72, 22), 10, 26, plate, dark, 26); Beam(P(33, 64, 23), P(33, 66.5f, 22.5f), 10.6f, 27, null, new V3(0.5f, 1.0f, 1.3f) * (0.4f + 0.7f * kick), 12, SkyRaster.Glowing, 1, false); Beam(P(33, 72, 22), P(33, 98, 18), 2.5f, 5, plate, dark, 26);
-      float to = (float)((s0 + s1) / 2 - flown); for (int i = 0; i < 12; i++) { bool up = i >= 8; float d = up ? -150 + (i - 8) * 34 : -150 + i / 2 * 88, s = i % 2 * 2 - 1; if (to + d < -40 || to + d > (up ? 420 : 330)) continue; var face = up ? (f + r * 0.7f).Norm() : (r * -s + f * 0.9f).Norm(); var at = up ? P(-26, 43.6f, d) : P(s * 19.5f, F0 + 2.6f, d); float dim = up ? 1 : 0.5f; DrawMesh(game, at, V3.Cross(Up, face).Norm(), Up, face, up ? 19 : 14, nn => up ? Light(nn) : (look.Sky * 0.35f + look.Lamp2 * 0.12f) * (0.8f + 0.4f * nn.Y), 0); }
-      float Out(float d) => H + 5 - 3.5f * Step01(L * 0.55f, L, d);
-    }
-    bool InCarrier(double s) { foreach (var z in zones) if (z.Kind == Kind.Sea && z.Carrier > 0 && s > z.Carrier - 6 && s < z.Carrier + CarrierB - CarrierA + 6) return true; return false; }
+    bool InCarrier(double s) { foreach (var z in zones) if (z.Kind == Kind.Sea && z.Carrier > 0 && s > z.Carrier + 60 && s < z.Carrier + CarrierB - CarrierA - 20) return true; return false; }
 
     // ---------------- checks for the tests ----------------
     static int trainsDown, waded, dams, carriers; static float carRoom = 99, wadeRoom = 99, wadeCam = 99, damRoom = 99, damCam = 99, hangRoom = 99, hangCam = 99, mineRoom = 99;
-    public static string HazardLog() => $"train {trainsDown}: {carRoom:0.0} m, wader {waded}: {wadeRoom:0.0} camera {wadeCam:0.0}, dam {dams}: {damRoom:0.0} camera {damCam:0.0}, carrier {carriers}: {hangRoom:0.0} camera {hangCam:0.0}, mines {blown}: {mineRoom:0.0}";
+    public static string HazardLog() => $"train {trainsDown}: {carRoom:0.0} m, wader {waded}: {wadeRoom:0.0} camera {wadeCam:0.0}, dam {dams}: {damRoom:0.0} camera {damCam:0.0}, carrier {carriers}: {hangRoom:0.0} camera {hangCam:0.0}, mines {blown}: {mineRoom:0.0}, heads {headsMet}: {headRoom:0.0}, leap {leaps}: {leapRoom:0.0}";
     void CheckHazards(Zone z, double was, float wx, float b)
     {
       bool Hit(double s) => s > was && s <= flown; float wy = 7.3f * Math.Abs(Sin(b)) + 1.5f; Pose(camS, out var co, out float ch); float ex = V3.Dot(eye - co, Side(ch));
@@ -200,7 +174,7 @@ namespace RetroVis
       {
         var m = z.Wader; if (Hit(m.Base)) waded++; for (int i = 0; i < 8; i++) { if (m.FootS[i] == 0) continue; if (Math.Abs(m.FootS[i] - flown) < 16) wadeRoom = Math.Min(wadeRoom, Math.Abs(m.FootX[i] - ox) - 13.8f - wx); if (Math.Abs(m.FootS[i] - camS) < 16) wadeCam = Math.Min(wadeCam, Math.Abs(m.FootX[i] - ex) - 13.8f); }
       }
-      if (z.Carrier > 0) { if (Hit(z.Carrier + 200)) carriers++; if (InCarrier(flown)) hangRoom = Math.Min(hangRoom, Math.Min(12 - Math.Abs(ox) - wx + 3, Math.Min(HangarTop - 2 - pos.Y, pos.Y - HangarFloor) - wy)); if (InCarrier(camS)) hangCam = Math.Min(hangCam, Math.Min(HangarHalf - Math.Abs(ex), Math.Min(HangarTop - 2 - eye.Y, eye.Y - HangarFloor))); foreach (var m in z.Mines) if (Math.Abs(m.S - flown) < 9) mineRoom = Math.Min(mineRoom, Math.Abs(m.X - ox) - wx - 7.5f); }
+      if (z.Carrier > 0) { if (Hit(z.Carrier + 200)) carriers++; if (InCarrier(flown)) hangRoom = Math.Min(hangRoom, Math.Min(CatIn - 2 - Math.Abs(ox) - wx, CatUnder - 3 - pos.Y - wy)); if (InCarrier(camS)) hangCam = Math.Min(hangCam, Math.Min(CatIn - 2 - Math.Abs(ex), CatUnder - 3 - eye.Y)); foreach (var m in z.Mines) if (Math.Abs(m.S - flown) < 9) mineRoom = Math.Min(mineRoom, Math.Abs(m.X - ox) - wx - 7.5f); }
       float Sq(float v) => v * v;
     }
   }

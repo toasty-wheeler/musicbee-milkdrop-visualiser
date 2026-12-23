@@ -30,6 +30,18 @@ namespace RetroVis
           }
         var z = st[st.Length - 1]; Quad(DarkArmor, new V3(x - z[1], z[4], z[0]), new V3(x + z[1], z[4], z[0]), new V3(x + z[2], z[5], z[0]), new V3(x - z[2], z[5], z[0]), new V3(0, 0, -1)); Quad(DarkArmor, new V3(x - z[2], z[5], z[0]), new V3(x + z[2], z[5], z[0]), new V3(x + z[3], -0.035f, z[0]), new V3(x - z[3], -0.035f, z[0]), new V3(0, 0, -1));
       }
+      // A round body: for each station z, half width, half height and the height of its middle.
+      public void Lathe(float[][] st, int n, float turn, Func<int, int, int> m, float x = 0)
+      {
+        V3 P(int i, int j) { float a = turn + j % n * 6.2832f / n; return new V3(x + Cos(a) * st[i][1], st[i][3] + Sin(a) * st[i][2], st[i][0]); }
+        for (int i = 0; i + 1 < st.Length; i++) for (int j = 0; j < n; j++) { float a = turn + (j + 0.5f) * 6.2832f / n; Quad(m(i, j), P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j), new V3(Cos(a), Sin(a), 0)); }
+      }
+      // A round window that bulges out, in a brass rim with a cross of brass over it.
+      public void Eye(V3 at, V3 to, float r, float bulge)
+      {
+        to = to.Norm(); var a = V3.Cross(new V3(0, 1, 0), to).Norm(); var b = V3.Cross(to, a); const int N = 10; V3 D(int i) => a * Cos(i * 0.62832f) + b * Sin(i * 0.62832f); for (int i = 0; i < N; i++) { var p = D(i); var q = D(i + 1); Quad(Lit, at + p * r, at + q * r, at + q * (r * 0.55f) + to * bulge, at + p * (r * 0.55f) + to * bulge, to); Tri(Lit, at + p * (r * 0.55f) + to * bulge, at + q * (r * 0.55f) + to * bulge, at + to * (bulge * 1.2f), to); var lip = to * (bulge * 0.75f); Quad(Trim, at + p * (r * 0.96f) + lip, at + q * (r * 0.96f) + lip, at + q * (r * 1.22f) + lip, at + p * (r * 1.22f) + lip, to); Quad(Trim, at + p * (r * 1.22f) + lip, at + q * (r * 1.22f) + lip, at + q * (r * 1.34f) - lip, at + p * (r * 1.34f) - lip, p); }
+        foreach (var d in new[] { a, b }) { var w = V3.Cross(to, d) * (r * 0.08f); var o = to * (bulge * 1.4f); var e = to * (bulge * 0.8f); foreach (int s in new[] { -1, 1 }) { Quad(Trim, at + d * (s * r) - w + e, at + d * (s * r) + w + e, at + d * (s * 0.55f * r) + w + o, at + d * (s * 0.55f * r) - w + o, to); Quad(Trim, at + d * (s * 0.55f * r) - w + o, at + d * (s * 0.55f * r) + w + o, at + w + o, at - w + o, to); } }
+      }
       public Mesh Done(float tile)
       {
         int n = pos.Count; var m = new Mesh { P = pos.ToArray(), N = new V3[n], U = new float[n], V = new float[n], I = new int[n], Mat = mat.ToArray(), Out = new SkyVert[n], Glow = Lit };

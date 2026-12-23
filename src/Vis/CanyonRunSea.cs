@@ -14,12 +14,12 @@ namespace RetroVis
 
     void MakeSea(Zone z)
     {
-      z.S1 = z.S0 + Math.Round(2200 / Step) * Step; z.Height.Add((z.S0, 36)); z.Height.Add((z.S0 + 420, 5.6f)); foreach (var (d, y) in new[] { (1295, 5.4f), (1415, 21f), (1870, 21f), (2010, 5.6f) }) z.Height.Add((z.S0 + d, y)); MakeSeaHazards(z); z.Height.Add((z.S1, 8));
+      z.S1 = z.S0 + Math.Round(2560 / Step) * Step; z.Height.Add((z.S0, 36)); z.Height.Add((z.S0 + 420, 5.6f)); foreach (var (d, y) in new[] { (1400, 5.6f), (1490, 8f), (1900, 8f), (2010, 5.6f) }) z.Height.Add((z.S0 + d, y)); MakeSeaHazards(z); z.Leap = z.S0 + 2300; z.Marks["leap"] = z.S0 + 1790; z.Height.Add((z.S1, 8));
       AddTurn(z, z.S0 + 420, Rnd(0.35f, 0.45f), 1000);
       z.Turns.RemoveAll(t => t.S + t.Len > z.S1 - 500);
       int sd = rnd.Next(2) * 2 - 1; MakeWrecks(z, sd); float[] at = { 300, 430, 570, 720, 860, 1010, 1160, 1310 }, x = { 105, 92, 190, 96, 270, 98, 100, 170 };
       for (int i = 0; i < at.Length; i++) { z.Ships.Add(new Ship { S = z.S0 + at[i] + Rnd(-15, 15), X = sd * x[i], Turn = Rnd(-0.35f, 0.35f) + (rnd.Next(3) == 0 ? (float)Math.PI : 0), Big = i % 2 == 1, Size = i % 2 == 1 ? 175 : 140, Knots = Rnd(6, 12), Roll = Rnd(0, 6), Wait = Rnd(0, 1) }); sd = -sd; }
-      for (int i = 0; i < 24; i++) z.Puffs.Add(new Puff { S = z.S0 + 150 + i * 88 + Rnd(-40, 40), X = Rnd(-260, 260), Y = Rnd(88, 190), Size = Rnd(34, 78), Look = rnd.Next(1000) });
+      for (int i = 0; i < 28; i++) z.Puffs.Add(new Puff { S = z.S0 + 150 + i * 88 + Rnd(-40, 40), X = Rnd(-260, 260), Y = Rnd(88, 190), Size = Rnd(34, 78), Look = rnd.Next(1000) });
     }
 
     V3 ShipAt(Ship p, out V3 f, out V3 r, out V3 u)
@@ -32,7 +32,7 @@ namespace RetroVis
       foreach (var z in zones)
       {
         if (z.Kind != Kind.Sea || z.S0 > camS + OutView || z.S1 < camS) continue;
-        DrawMines(z); DrawCarrier(z);
+        DrawMines(z); DrawCarrier(z); DrawLeap(z);
         foreach (var p in z.Ships)
         {
           if (p.S < camS - 220 || p.S > camS + OutView) continue; var o = ShipAt(p, out var f, out var r, out var u); if (!ras.Sees(o, p.Size * 0.7f)) continue;
@@ -67,7 +67,7 @@ namespace RetroVis
       // spray thrown up when the plane is low over water
       float low = OverWater(ZoneAt(flown)); if (low > 0.02f)
       {
-        var white = look.Sky * 1.1f + look.Sun * 0.5f; sprayT += dt * (70 + 110 * low); var side = Side(heading); var on = Fwd(heading);
+        var white = look.Sky * 1.1f + look.Sun * 0.5f; if (!OverRails(flown)) sprayT += dt * (70 + 110 * low); var side = Side(heading); var on = Fwd(heading);
         while (sprayT > 1) { sprayT -= 1; float sd = rnd.Next(2) * 2 - 1, back = Rnd(2, 16); Emit(new V3(pos.X, 0.6f, pos.Z) - on * back + side * (sd * (1.5f + 0.2f * back)), side * (sd * Rnd(4, 11)) + Up * (Rnd(6, 13) * low * (0.7f + 0.6f * kick)) + on * (speed * 0.5f), Rnd(0.35f, 0.8f), 0.7f, 7.5f, 0.42f * low, white); }
       }
       for (int i = smoke.Count - 1; i >= 0; i--)
@@ -85,7 +85,7 @@ namespace RetroVis
       foreach (var z in zones)
       {
         if (z.S0 > camS + OutView || z.S1 < camS) continue;
-        if (z.TrainFall != null && z.TrainFall.S > camS + 6 && z.TrainFall.S < camS + 900) TrainFallSpray(z.TrainFall); if (z.Dam != null && z.Dam.S > camS - 130 && z.Dam.S < camS + 900) DamSpray(z.Dam); if (z.Mines.Count > 0) DrawMineSpray(z);
+        if (z.TrainFall != null && z.TrainFall.S > camS + 6 && z.TrainFall.S < camS + 900) TrainFallSpray(z.TrainFall); if (z.Dam != null && z.Dam.S > camS - 130 && z.Dam.S < camS + 900) DamSpray(z.Dam); if (z.Mines.Count > 0) DrawMineSpray(z); if (z.Kind == Kind.Sea) { CarrierSmoke(z); LeapSpray(z); } HeadGlow(z);
         if (z.Kind == Kind.Canyon) { DrawCrossings(z); if (z == ZoneAt(flown)) DrawWarfire(z); }
         if (z.Kind == Kind.Sea)
           for (int i = z.Puffs.Count - 1; i >= 0; i--)
@@ -147,7 +147,7 @@ namespace RetroVis
     // How hard the jet ploughs the water: 0 when it is high or not over water at all.
     float OverWater(Zone z)
     {
-      if (z.Kind == Kind.Tunnel || z.Kind == Kind.Sea && (flown < z.S0 + 120 || InCarrier(flown))) return 0;
+      if (z.Kind == Kind.Tunnel || z.Kind == Kind.Sea && flown < z.S0 + 120) return 0;
       return Clamp((19 - pos.Y) / 10, 0, 1) * Clamp((speed - 25) / 95, 0.2f, 1);
     }
 
@@ -158,7 +158,7 @@ namespace RetroVis
       double tile = Math.Floor(top / 1408) * 1408; var last = ringA; var next = ringB; int M = wakeX.Length;
       for (int i = N; i >= 0; i--)
       {
-        double at = i == 0 ? top : Math.Floor((top - i * L) / L) * L; float d = (float)(top - at), wide = 1.4f + d * 0.36f, high = 5.5f * k * Step01(0, 14, d) * (1 - 0.4f * Step01(22, 52, d)) * (0.5f + 0.8f * Kick(d / Math.Max(40, speed))), old = Math.Min(1, d / 5) * (1 - 0.35f * d / (N * L));
+        double at = i == 0 ? top : Math.Floor((top - i * L) / L) * L; float d = (float)(top - at), wide = 1.4f + d * 0.36f, high = 5.5f * k * Step01(0, 14, d) * (1 - 0.4f * Step01(22, 52, d)) * (0.5f + 0.8f * Kick(d / Math.Max(40, speed))), old = Math.Min(1, d / 5) * (OverRails(at) ? 0 : 1 - 0.35f * d / (N * L));
         Passed(at, out float px, out _); Pose(at, out var o, out float h); var r = Side(h);
         for (int j = 0; j < M; j++)
         {

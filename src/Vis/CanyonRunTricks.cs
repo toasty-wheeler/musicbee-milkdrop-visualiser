@@ -31,15 +31,17 @@ namespace RetroVis
     Track NextTrack(Zone z, Gate g) { foreach (var t in z.Tracks) if (t.Last + 15 > flown) return t; return null; }
 
     sealed class Slot { public double S0, S1; public int Look; }
-    sealed class Race { public double S0, Portal, End; public int Side; }
-    const float SlotHalf = 3.4f, RockBore = 13, RockMid = 10.5f;
+    // Portal, End: the railway tunnel. Out: where the line leaves the canyon again. Pass: where the plane draws level with the engine it chases. Meet: where the other train comes the other way.
+    sealed class Race { public double S0, Portal, End, Out, Pass, Meet; public int Side; }
+    const float SlotHalf = 3.4f, BoreWide = 19, BoreHigh = 15, RockMid = 2, Rails2 = 6.5f, BigTrain = 1.4f, TrainPace = 0.6f;
     float ToGo(double s) => (float)(s - flown) / Math.Max(30, speed);         // seconds until the plane is there
 
     void MakeSlot(Zone z, double a) { z.Slot = new Slot { S0 = a, S1 = a + 64, Look = rnd.Next(900) }; float t = (rnd.Next(2) * 2 - 1) * 1.5708f; z.Tracks.Add(new Track { S = new[] { a - 16, a + 78 }, X = new float[2], Y = new float[2], Tilt = new[] { t, t } }); z.Marks["slot"] = a - 380; }
     void MakeRace(Zone z, double a)
     {
-      int sd = rnd.Next(2) * 2 - 1; var r = z.Race = new Race { S0 = a, Portal = a + 720, End = a + 930, Side = sd };
-      z.Tracks.Add(new Track { S = new[] { a + 120, a + 625, r.Portal - 5, r.End }, X = new float[] { -5 * sd, -7 * sd, 0, 0 }, Y = new float[4] }); z.Marks["race"] = a - 150;
+      int sd = rnd.Next(2) * 2 - 1; double p = a + 640; var r = z.Race = new Race { S0 = a, Portal = p, End = p + 330, Out = p + 480, Pass = p - 60, Meet = p + 142, Side = sd };
+      // low over the empty track, past the train on the other one; into the tunnel; and across in front of its engine when the headlight comes
+      z.Tracks.Add(new Track { S = new[] { a + 120, p - 230, p, p + 8, p + 150, p + 285, p + 400 }, X = new[] { 3.5f * sd, 3.5f * sd, -5.2f * sd, -5.2f * sd, 5.2f * sd, 5.2f * sd, 0 }, Y = new float[] { -2.6f, -2.6f, -2.6f, -2.6f, -2.6f, -2.6f, 0 } }); z.Marks["race"] = a - 640; z.Marks["meet"] = p - 330;
     }
 
     // ---------------- rock, by the sheet and by the lump ----------------
@@ -78,9 +80,10 @@ namespace RetroVis
       if (z.Slot != null && z.Slot.S1 > camS - 5 && z.Slot.S0 < camS + 1000) DrawSlot(z, z.Slot);
       if (z.Slide != null && z.Slide.S > camS - 30 && z.Slide.S < camS + 1000) DrawSlide(z, z.Slide);
       if (z.Falls != null && z.Falls.S1 > camS - 10 && z.Falls.S0 < camS + 1000) DrawFalls(z, z.Falls);
-      if (z.Race != null && z.Race.End > camS - 5 && z.Race.S0 < camS + 1100) DrawRace(z, z.Race);
+      if (z.Race != null && z.Race.Out > camS - 5 && z.Race.S0 < camS + 1100) DrawRace(z, z.Race);
       if (z.TrainFall != null && z.TrainFall.S > camS - 10 && z.TrainFall.S < camS + 1100) DrawTrainFall(z, z.TrainFall);
       if (z.Dam != null && z.Dam.S > camS - 160 && z.Dam.S < camS + 1200) DrawDam(z, z.Dam);
+      DrawHeads(z);
     }
 
     // Two great fins of rock with a crack between them, too narrow for the wings.
@@ -103,25 +106,35 @@ namespace RetroVis
     }
 
     // ---------------- the race ----------------
-    static readonly float[] leadAt = { 0, 0.45f, 0.78f, 0.87f, 0.94f, 1, 1.2f, 1.4f }, leadBy = { 300, 75, 14, 0, -10, -14, -40, -110 };
-    // How far the engine is ahead of the plane: in front all the way, and passed only just before the tunnel.
-    float Lead(Race q) { float t = (float)((flown - q.S0) / (q.Portal - q.S0)); if (t <= 0) return 300 - t * 200; int i = 0; while (i + 2 < leadAt.Length && t > leadAt[i + 1]) i++; return Lerp(leadBy[i], leadBy[i + 1], Smooth((t - leadAt[i]) / (leadAt[i + 1] - leadAt[i]))); }
-    float LineX(Race q, double s) => q.Side * (17 * Smooth((float)((q.Portal - s) / 90)) + 62 * Smooth(1 - (float)((s - q.S0) / 150)));
+    // Both trains keep one speed all the way, a fixed part of the plane's, which holds its own pace here (see Racing).
+    // How far the engine we chase is ahead of the plane: overtaken just before the tunnel.
+    float Lead(Race q) => (float)((1 - TrainPace) * (q.Pass - flown));
+    // Where the front of the oncoming train is.
+    double Oncoming(Race q) => q.Meet + TrainPace * (q.Meet - flown);
+    bool OverRails(double s) { var q = ZoneAt(s)?.Race; return q != null && s > q.S0 + 100 && s < q.End + 60; }
+    bool Racing(Zone z) => z.Race != null && flown > z.Race.S0 - 450 && flown < z.Race.End + 40;
+    // The middle of the double track: out of the cliff, along the river, straight through the tunnel and back into the cliff.
+    float LineX(Race q, double s) => q.Side * (10 * Smooth((float)((q.Portal - s) / 230)) + 62 * Smooth(1 - (float)((s - q.S0) / 150)) + 74 * Smooth((float)((s - q.End - 5) / 140)));
+    // The tunnel's section: a low half oval standing on the ground. How far the wall is that way from the middle of its floor.
+    static float BoreAt(float c, float s) { float x = c / BoreWide, y = Math.Max(0, s) / BoreHigh, r = 1 / (float)Math.Sqrt(x * x + y * y + 1e-6f); return s < -1e-3f ? Math.Min(r, -0.8f / s) : r; }
+    static float BoreRoom(float x, float y) { float best = 99, d = (float)Math.Sqrt(x * x + y * y); bool outside = y > 0 && d > BoreAt(x / d, y / d); for (int i = 0; i <= 60; i++) { float a = i * 0.05236f, r = BoreAt(Cos(a), Sin(a)), dx = Cos(a) * r - x, dy = Sin(a) * r - y, q = (float)Math.Sqrt(dx * dx + dy * dy); best = Math.Min(best, q); } return outside ? -best : best; }
     V3 LineAt(Race q, double s, float y, float side) { Pose(s, out var o, out float h); o.Y = 0; float x = LineX(q, s), slope = (LineX(q, s + 1) - x); var r = Side(h); return o + r * (x + side) - Fwd(h) * (side * slope) + Up * y; }
     // How deep in the railway tunnel: 0 outside, 1 in the dark.
     float InRock(double s) { var z = ZoneAt(s); var q = z?.Race; return q == null ? 0 : Math.Min(Step01(0, 45, (float)(s - q.Portal)), Step01(0, 45, (float)(q.End - s))); }
 
     void DrawRace(Zone z, Race q)
     {
-      const float Bed = 2.6f; var stone = Mix(look.RockC, new V3(0.6f, 0.58f, 0.55f), 0.6f); double a = Math.Max(q.S0 - 20, Math.Floor((camS - 30) / 15) * 15), b = Math.Min(q.End, camS + 900);
-      // the line, on a stone causeway along the river
+      const float Bed = 2.6f; var stone = Mix(look.RockC, new V3(0.6f, 0.58f, 0.55f), 0.6f); double a = Math.Max(q.S0 - 20, Math.Floor((camS - 30) / 15) * 15), b = Math.Min(q.Out, camS + 900);
+      // the double track, on a stone causeway along the river
       for (double s = a; s < b; s += 15)
       {
-        bool dark = s >= q.Portal; float dim = dark ? 0.35f : 1; int m = dark ? SkyRaster.Inside : 0; var p0 = LineAt(q, s, 0, 0); var p1 = LineAt(q, s + 15, 0, 0); Beam(p0 + Up * (Bed - 4.5f), p1 + Up * (Bed - 4.5f), dark ? 9 : 7, 9, brick, stone * dim, 11, m);
-        foreach (int k in new[] { -1, 1 }) Beam(LineAt(q, s, Bed + 0.35f, k * 0.9f), LineAt(q, s + 15, Bed + 0.35f, k * 0.9f), 0.18f, 0.25f, null, new V3(0.6f, 0.5f, 0.45f) * dim, 12, m); if (s < camS + 260) for (int k = 0; k < 6; k++) Beam(LineAt(q, s + k * 2.5, Bed + 0.12f, -1.7f), LineAt(q, s + k * 2.5, Bed + 0.12f, 1.7f), 0.8f, 0.3f, wood, new V3(0.45f, 0.33f, 0.24f) * dim, 5, m);
-        if ((long)(s / 15) % 3 == 0 && !dark) { var l = LineAt(q, s, Bed, -q.Side * 3.1f); Beam(l, l + Up * 3, 0.25f, 0.25f, null, new V3(0.2f, 0.2f, 0.2f)); Beam(l + Up * 3, l + Up * 3.9f, 0.7f, 0.7f, null, look.Lamp2 * (0.3f + 1.4f * Kick((float)Math.Max(0, s - flown) / 420)), 12, SkyRaster.Glowing, 1, false); }
+        bool dark = s >= q.Portal && s < q.End; float dim = dark ? 0.35f : 1; int m = dark ? SkyRaster.Inside : 0; var p0 = LineAt(q, s, 0, 0); var p1 = LineAt(q, s + 15, 0, 0); Beam(p0 + Up * (Bed - 4.5f), p1 + Up * (Bed - 4.5f), s > q.Portal - 31 && s < q.End ? 37 : 23, 9, brick, stone * dim, 11, m);
+        foreach (float t in new[] { -Rails2, Rails2 }) { foreach (int k in new[] { -1, 1 }) Beam(LineAt(q, s, Bed + 0.35f, t + k * 1.35f), LineAt(q, s + 15, Bed + 0.35f, t + k * 1.35f), 0.18f, 0.25f, null, new V3(0.6f, 0.5f, 0.45f) * dim, 12, m); if (s < camS + 260) for (int k = 0; k < 6; k++) Beam(LineAt(q, s + k * 2.5, Bed + 0.12f, t - 2.3f), LineAt(q, s + k * 2.5, Bed + 0.12f, t + 2.3f), 0.8f, 0.3f, wood, new V3(0.45f, 0.33f, 0.24f) * dim, 5, m); }
+        if ((long)(s / 15) % 3 == 0 && !dark) { var l = LineAt(q, s, Bed, q.Side * 10.8f); Beam(l, l + Up * 3, 0.25f, 0.25f, null, new V3(0.2f, 0.2f, 0.2f)); Beam(l + Up * 3, l + Up * 3.9f, 0.7f, 0.7f, null, look.Lamp2 * (0.3f + 1.4f * Kick((float)Math.Max(0, s - flown) / 420)), 12, SkyRaster.Glowing, 1, false); }
       }
-      double nose = flown + Lead(q); if (nose < q.S0 + 150 + 120 || nose > camS - 200) if (nose - 130 < q.Portal && nose > camS - 60) Steam(0, 9, Bed + 0.5f, (x, y, d) => LineAt(q, nose + x, y, d));
+      double nose = flown + Lead(q), met = Oncoming(q); int side = q.Side;
+      if (nose > camS - 5) Steam(z.Seed & 1, 0, 6, Bed + 0.5f, nose, (x, y, d) => LineAt(q, nose + x, y, side * Rails2 + d), x => 1 - 0.68f * InRock(nose + x), BigTrain);
+      if (met + 125 > camS && met < Math.Min(q.Out + 40, camS + 900)) Steam(1 - (z.Seed & 1), 0, 6, Bed + 0.5f, -met, (x, y, d) => LineAt(q, met - x, y, -side * Rails2 - d), x => 1 - 0.68f * InRock(met - x), BigTrain);
 
       // the mountain, the way in, and the bore
       if (camS < q.Portal)
@@ -129,26 +142,51 @@ namespace RetroVis
         Pose(q.Portal, out var o, out float h); o.Y = 0; var r = Side(h); var f = Fwd(h); const int N = 36, K = 7; float[] out2 = { 0, 0.05f, 0.14f, 0.28f, 0.48f, 0.72f, 1 };
         for (int i = 0; i <= N; i++)
         {
-          float an = i % N * (float)Math.PI * 2 / N - 1.5708f, c = Cos(an), s = Sin(an), far = Math.Min(98 / Math.Max(1e-3f, Math.Abs(c)), (s > 0 ? 112 : 18) / Math.Max(1e-3f, Math.Abs(s))); if (far < RockBore + 4) far = RockBore + 4;
-          for (int j = 0; j < K; j++) { float d = Lerp(RockBore + 1.5f, far, out2[j]), rough = Noise(i % N * 0.9f + 40, j * 1.3f + z.Seed); var p = o + r * (c * d) + Up * (RockMid + s * d + (j == K - 1 && s > 0.3f ? 16 * (rough - 0.5f) : 0)) - f * (j == 0 ? 2 : 9 * rough * (1 - out2[j] * 0.5f)); if (j == 0) p.Y = Math.Max(p.Y, Bed - 0.6f); pts[i * K + j] = p; }
+          float an = i % N * (float)Math.PI * 2 / N - 1.5708f, c = Cos(an), s = Sin(an), far = Math.Min(98 / Math.Max(1e-3f, Math.Abs(c)), (s > 0 ? 112 : 18) / Math.Max(1e-3f, Math.Abs(s))); float edge = BoreAt(c, s); if (far < edge + 4) far = edge + 4;
+          for (int j = 0; j < K; j++) { float d = Lerp(edge + 1.5f, far, out2[j]), rough = Noise(i % N * 0.9f + 40, j * 1.3f + z.Seed); var p = o + r * (c * d) + Up * (RockMid + s * d + (j == K - 1 && s > 0.3f ? 16 * (rough - 0.5f) : 0)) - f * (j == 0 ? 2 : 9 * rough * (1 - out2[j] * 0.5f)); if (j == 0) p.Y = Math.Max(p.Y, Bed - 0.6f); pts[i * K + j] = p; }
         }
-        Sheet(pts, N + 1, K, z.Seed % 7, r); Beam(o - r * (RockBore + 2) + Up * (Bed - 3.4f) - f * 1.5f, o + r * (RockBore + 2) + Up * (Bed - 3.4f) - f * 1.5f, 6, 6.6f, brick, stone * 0.8f, 11);
-        for (int i = 0; i < 20; i++)
+        Sheet(pts, N + 1, K, z.Seed % 7, r); Beam(o - r * (BoreWide + 2) + Up * (Bed - 3.4f) - f * 1.5f, o + r * (BoreWide + 2) + Up * (Bed - 3.4f) - f * 1.5f, 6, 6.6f, brick, stone * 0.8f, 11);
+        // the front: a wall of pale panels around a low arch, falling away on both sides, with earth and a fence on top
+        const float Out = 12, Top = 21.5f, Flat0 = 27, Foot = 47; var pale = new V3(0.70f, 0.77f, 0.83f); var lit = Mul(pale, Light(f * -1)) * 1.15f; var front = o - f * Out; const int A = 24; float High(float x) => Math.Abs(x) < Flat0 ? Top : Lerp(Top, 3, (Math.Abs(x) - Flat0) / (Foot - Flat0));
+        V3 F(float x, float y, float d = 0) => front + r * x + Up * y - f * d; V3 Arch(float an, float more, float d) { float R = BoreAt(Cos(an), Sin(an)) + more; return F(Cos(an) * R, RockMid + Sin(an) * R, d); }
+        void Wall(float x0, float y0, float x1, float y1) { float t0 = High(x0), t1 = High(x1); if (t0 < y0 + 0.1f && t1 < y1 + 0.1f) return; var v0 = ras.At(F(x0, t0), x0 / 14, -t0 / 14, lit.X, lit.Y, lit.Z); var v1 = ras.At(F(x1, t1), x1 / 14, -t1 / 14, lit.X, lit.Y, lit.Z); var v2 = ras.At(F(x1, y1), x1 / 14, -y1 / 14, lit.X, lit.Y, lit.Z); var v3 = ras.At(F(x0, y0), x0 / 14, -y0 / 14, lit.X, lit.Y, lit.Z); ras.Quad(ref v0, ref v1, ref v2, ref v3, plate, SkyRaster.TwoSided); }
+        for (int i = 0; i < A; i++)
         {
-          float a0 = -0.68f + i * (3.1416f + 1.36f) / 20, a1 = a0 + (3.1416f + 1.36f) / 20; var d0 = r * Cos(a0) + Up * Sin(a0); var d1 = r * Cos(a1) + Up * Sin(a1); var m = o + Up * RockMid - f * 3.5f; var lit = Mul(stone, Light(f * -1)) * (i % 2 == 0 ? 1.15f : 0.95f);
-          Flat(m + d0 * RockBore, m + d1 * RockBore, m + d1 * (RockBore + 3.4f), m + d0 * (RockBore + 3.4f), brick, lit, SkyRaster.TwoSided, 0, 0, 0.35f, 0.25f); Flat(m + d0 * RockBore, m + d1 * RockBore, m + d1 * RockBore + f * 6, m + d0 * RockBore + f * 6, brick, lit * 0.5f, SkyRaster.TwoSided, 0, 0, 0.35f, 0.4f);
-          if (i % 2 == 0) Flat(m + d0 * (RockBore + 1.2f) - f * 0.1f, m + d1 * (RockBore + 1.2f) - f * 0.1f, m + d1 * (RockBore + 1.8f) - f * 0.1f, m + d0 * (RockBore + 1.8f) - f * 0.1f, null, look.Lamp2 * (0.35f + 1.2f * kick), SkyRaster.TwoSided | SkyRaster.Glowing);
+          float a0 = i * 3.14159f / A, a1 = (i + 1) * 3.14159f / A, R0 = BoreAt(Cos(a0), Sin(a0)), R1 = BoreAt(Cos(a1), Sin(a1)); Wall(Cos(a0) * R0, RockMid + Sin(a0) * R0, Cos(a1) * R1, RockMid + Sin(a1) * R1);
+          float under = 0.42f + 0.20f * Math.Abs(Cos((a0 + a1) / 2)); Flat(Arch(a0, 0, 0.9f), Arch(a1, 0, 0.9f), Arch(a1, 1.9f, 0.9f), Arch(a0, 1.9f, 0.9f), null, lit * 1.12f, SkyRaster.TwoSided); Flat(Arch(a0, 1.9f, 0.9f), Arch(a1, 1.9f, 0.9f), Arch(a1, 1.9f, 0), Arch(a0, 1.9f, 0), null, lit * 0.8f, SkyRaster.TwoSided); Flat(Arch(a0, 0, 0.9f), Arch(a1, 0, 0.9f), Arch(a1, 0, -Out), Arch(a0, 0, -Out), plate, lit * under, SkyRaster.TwoSided, 0, 0, 0.2f, 1);
+          if (i % 2 == 0) Flat(Arch(a0, 0.7f, 1), Arch(a1, 0.7f, 1), Arch(a1, 1.2f, 1), Arch(a0, 1.2f, 1), null, look.Lamp2 * (0.35f + 1.2f * kick), SkyRaster.TwoSided | SkyRaster.Glowing);
         }
+        foreach (int sd in new[] { -1, 1 })
+        {
+          float e = sd * BoreWide; Wall(e, -2, sd * 22.5f, -2); Wall(sd * 22.5f, -2, sd * Flat0, -2); Wall(sd * Flat0, -2, sd * 37, -2); Wall(sd * 37, -2, sd * Foot, -2); foreach (float x in new[] { 22.5f, Flat0 }) Beam(F(sd * x, -2, 0.3f), F(sd * x, Top, 0.3f), 1.6f, 1.2f, null, pale * 1.1f);
+          Beam(F(sd * Flat0, Top, 0.2f), F(sd * Foot, 3, 0.2f), 1.8f, 1.3f, null, pale * 1.15f); var soil = Mix(look.Sand, look.RockB, 0.45f); var ground = Mul(soil, Light(Up)); Flat(F(sd * Flat0, Top), F(sd * Foot, 3), F(sd * (Foot + 8), 14, -Out - 4), F(sd * Flat0, Top + 5, -Out - 4), rock, ground, SkyRaster.TwoSided, 0, 0, 1, 0.6f);
+          for (int k = 0; k < 5; k++) { float x = sd * (6 + k * 5.2f), y = Top + 0.4f; Beam(F(x, y - 0.6f, -1.5f), F(x, y + 3, -1.5f), 0.3f, 0.3f, wood, new V3(0.62f, 0.50f, 0.34f), 5); if (k < 4) foreach (float u in new[] { 1.5f, 2.8f }) Beam(F(x, y + u, -1.5f), F(x + sd * 5.2f, y + u, -1.5f), 0.22f, 0.22f, wood, new V3(0.62f, 0.50f, 0.34f), 5); }
+        }
+        { var ground = Mul(Mix(look.Sand, look.RockB, 0.45f), Light(Up)); Flat(F(-Flat0, Top), F(Flat0, Top), F(Flat0, Top + 5, -Out - 4), F(-Flat0, Top + 5, -Out - 4), rock, ground, SkyRaster.TwoSided, 0, 0, 1.6f, 0.6f); } Beam(F(-Flat0 - 0.8f, Top, 0.2f), F(Flat0 + 0.8f, Top, 0.2f), 1.8f, 1.3f, null, pale * 1.15f);
       }
       if (camS > q.Portal - 700)
       {
-        const int G = 16, I = SkyRaster.TwoSided | SkyRaster.Inside; double s0 = Math.Max(q.Portal, Math.Floor((camS - 12 - q.Portal) / 10) * 10 + q.Portal); var p = ringA; var e = ringB;
+        // lined and lit like the great tunnel: ribs that play the music, and lamps along the walls
+        const int G = 24, I = SkyRaster.TwoSided | SkyRaster.Inside; double s0 = Math.Max(q.Portal, Math.Floor((camS - 12 - q.Portal) / 10) * 10 + q.Portal); var p = ringA; var e = ringB; V3 lastO = new V3(), lastR = new V3();
         for (double s = s0; s <= q.End; s += 10)
         {
-          Pose(s, out var o, out float h); o.Y = 0; var r = Side(h); float day = Math.Max(Step01(55, 0, (float)(s - q.Portal)), Step01(55, 0, (float)(q.End - s))); var l = new V3(0.13f, 0.12f, 0.12f) + look.Lamp2 * (0.05f + 0.12f * kick) + (look.Sky + look.Sun * 0.3f) * (0.75f * day);
-          for (int j = 0; j <= G; j++) { float an = j % G * (float)Math.PI * 2 / G - 1.5708f, w = RockBore + (s <= q.Portal ? 0 : 2.2f * Noise((float)(s - q.Portal) / 11, j % G * 1.7f)); var c = Mul(Mix(look.RockA, look.RockB, Noise(j % G * 0.8f, (float)(s - q.Portal) / 25)), l) * (0.9f + 0.25f * Sin(an)); e[j] = ras.At(o + r * (Cos(an) * w) + Up * Math.Max(Bed - 0.5f, RockMid + Sin(an) * w), (float)(s - q.Portal) / 42, j * 0.13f, c.X, c.Y, c.Z); }
-          if (s > s0) { for (int j = 0; j < G; j++) ras.Quad(ref p[j], ref p[j + 1], ref e[j + 1], ref e[j], rock, I); if ((int)((s - q.Portal) / 10) % 3 == 0) foreach (int k in new[] { -1, 1 }) Beam(o + r * (k * 11.4f) + Up * 15, o + r * (k * 11.4f) + Up * 16.4f, 0.9f, 0.9f, null, look.Lamp2 * (0.7f + 1.0f * kick), 12, I | SkyRaster.Glowing, 1, false); }
-          var sw = p; p = e; e = sw;
+          Pose(s, out var o, out float h); o.Y = 0; var r = Side(h); int no = (int)Math.Round((s - q.Portal) / 10); float far = (float)(s - flown), wave = Kick(Math.Max(0, far) / 380), rib = no % 3 == 0 ? 1 : 0.5f, day = Math.Max(Step01(55, 0, (float)(s - q.Portal)), Step01(55, 0, (float)(q.End - s))); var tint = TunnelTint(s); float beam = (float)(met - s);
+          var l = new V3(0.08f, 0.09f, 0.115f) + tint * ((0.12f + 0.10f * energy + 0.62f * wave) * rib) + new V3(0.22f, 0.235f, 0.26f) * (rib * rib) + (look.Sky + look.Sun * 0.3f) * (0.6f * day) + new V3(1.1f, 0.85f, 0.5f) * (0.5f * Smooth(beam > 0 ? 1 - beam / 110 : 1 + beam / 45));      // the oncoming headlight on the walls
+          V3 W(V3 at, V3 side, float an, float more) { float w = BoreAt(Cos(an), Sin(an)) + more; return at + side * (Cos(an) * w) + Up * Math.Max(Bed - 0.5f, RockMid + Sin(an) * w); }
+          for (int j = 0; j <= G; j++) { float an = j * 3.14159f / G; var c = l * (1.1f - 0.25f * Sin(an)); e[j] = ras.At(W(o, r, an, s <= q.Portal ? 0 : 0.7f), no / 3f, j * 3f / G, c.X, c.Y, c.Z); }
+          if (s > s0)
+          {
+            for (int j = 0; j < G; j++) ras.Quad(ref p[j], ref p[j + 1], ref e[j + 1], ref e[j], plate, I); if (no % 2 == 0) foreach (float an in new[] { 0.42f, 1.12f, 2.02f, 2.72f }) Flat(W(lastO, lastR, an, 0.45f), W(o, r, an, 0.45f), W(o, r, an + 0.045f, 0.45f), W(lastO, lastR, an + 0.045f, 0.45f), null, tint * (0.5f + 1.3f * wave) + new V3(0.12f, 0.12f, 0.12f), I | SkyRaster.Glowing);
+          }
+          if (no % 3 == 0 && no > 0 && s > camS - 2)
+          {
+            var ff = Fwd(h) * 0.9f; var body = new V3(0.09f, 0.10f, 0.13f) + tint * (0.10f + 0.22f * wave); for (int j = 0; j < G; j++)
+            {
+              float a0 = j * 3.14159f / G, a1 = (j + 1) * 3.14159f / G; int up = Math.Min(j, G - 1 - j); Flat(W(o, r, a0, 1) - ff, W(o, r, a1, 1) - ff, W(o, r, a1, -0.5f) - ff, W(o, r, a0, -0.5f) - ff, null, body, I); Flat(W(o, r, a0, -0.5f) - ff, W(o, r, a1, -0.5f) - ff, W(o, r, a1, -0.5f) + ff, W(o, r, a0, -0.5f) + ff, null, body * 1.4f, I);
+              float lv = Band(1 + up * 3 / 2); lv = (0.08f + 1.35f * lv * lv) * (0.55f + 0.45f * wave + 0.25f * energy); var c = Mix(tint, new V3(1, 1, 1), Clamp(lv - 0.8f, 0, 0.6f)) * (0.12f + lv); float b0 = Lerp(a0, a1, 0.06f), b1 = Lerp(a0, a1, 0.94f); var fg = ff * 1.08f; Flat(W(o, r, b0, 0.75f) - fg, W(o, r, b1, 0.75f) - fg, W(o, r, b1, -0.2f) - fg, W(o, r, b0, -0.2f) - fg, null, c, I | SkyRaster.Glowing);
+            }
+          }
+          lastO = o; lastR = r; var sw = p; p = e; e = sw;
         }
       }
     }
@@ -202,16 +240,18 @@ namespace RetroVis
     }
 
     // ---------------- checks for the tests ----------------
-    static int slots, rolled, races, falls; static float slotRoom = 99, rockRoom = 99, boreRoom = 99, fallRoom = 99, trainRoom = 99;
-    public static string TrickLog() => $"slot {slots}: {slotRoom:0.0} m, slide {rolled}: {rockRoom:0.0} camera {rockCam:0.0}, falls {behinds}: {behindRoom:0.0} camera {behindCam:0.0}, wreck {wrecks}: {wreckRoom:0.0} camera {wreckCam:0.0}, race {races}: bore {boreRoom:0.0} train {trainRoom:0.0}, collapse {falls}: {fallRoom:0.0}, " + HazardLog();
+    static int slots, rolled, races, falls; static float slotRoom = 99, rockRoom = 99, boreRoom = 99, fallRoom = 99, trainRoom = 99, trainCam = 99, bedRoom = 99, paceLo = 999, paceHi; double raceV; float raceT;
+    public static string TrickLog() => $"slot {slots}: {slotRoom:0.0} m, slide {rolled}: {rockRoom:0.0} camera {rockCam:0.0}, falls {behinds}: {behindRoom:0.0} camera {behindCam:0.0}, wreck {wrecks}: {wreckRoom:0.0} camera {wreckCam:0.0}, race {races}: bore {boreRoom:0.0} track {bedRoom:0.0} trains {trainRoom:0.0} camera {trainCam:0.0}, train speed {paceLo:0}-{paceHi:0} m/s, collapse {falls}: {fallRoom:0.0}, " + HazardLog();
     void CheckTricks(double was)
     {
       const float Wing = 7.3f, Fat = 1.5f; float b = bank + roll, wx = Math.Abs(Cos(b)) * Wing + Math.Abs(Sin(b)) * Fat; bool At2(double s) => s > was && s <= flown; bool Near2(double s) => flown > s - 9 && flown < s + 11;
       foreach (var z in zones)
       {
         if (z.Slot != null) { if (At2(z.Slot.S0)) slots++; if (flown > z.Slot.S0 - 9 && flown < z.Slot.S1 + 9) slotRoom = Math.Min(slotRoom, SlotHalf - Math.Abs(ox) - wx - 8 * Math.Abs(Sin(drift))); if (camS > z.Slot.S0 && camS < z.Slot.S1) { Passed(camS, out float hx, out _); slotRoom = Math.Min(slotRoom, SlotHalf - Math.Abs(hx * 0.8f + camSide) - 0.6f); } }
-        CheckBig(z, was, wx, b); CheckHazards(z, was, wx, b);
-        if (z.Race != null) { var q = z.Race; if (At2(q.Portal)) races++; if (flown > q.Portal - 5 && flown < q.End) { float x = Math.Abs(ox) + wx, y = pos.Y - RockMid; boreRoom = Math.Min(boreRoom, RockBore - (float)Math.Sqrt(x * x + y * y)); } if (camS > q.Portal && camS < q.End) { Pose(camS, out var o, out float ch); var e = eye - o; float x = V3.Dot(e, Side(ch)), y = eye.Y - RockMid; boreRoom = Math.Min(boreRoom, RockBore - (float)Math.Sqrt(x * x + y * y)); } double nose = flown + Lead(q); if (flown > q.S0 && flown < q.Portal && nose > flown - 9 && nose - 125 < flown + 9) trainRoom = Math.Min(trainRoom, Math.Abs(LineX(q, flown) - ox) - 1.6f - wx); }
+        CheckBig(z, was, wx, b); CheckHazards(z, was, wx, b); CheckHeads(z, was); CheckLeap(z, was);
+        if (z.Race != null) { var q = z.Race; if (At2(q.Portal)) races++; if (flown > q.Portal - 5 && flown < q.End) { float wy = Math.Abs(Sin(b)) * Wing + Math.Abs(Cos(b)) * Fat, tilt = Math.Sign(Sin(b) * Cos(b)); foreach (int k in new[] { -1, 1 }) boreRoom = Math.Min(boreRoom, BoreRoom(ox + k * wx, pos.Y - RockMid - k * tilt * wy)); bedRoom = Math.Min(bedRoom, pos.Y - wy - 3.1f); } if (camS > q.Portal && camS < q.End) { Pose(camS, out var o, out float ch); var e = eye - o; float x = V3.Dot(e, Side(ch)), y = eye.Y - RockMid; boreRoom = Math.Min(boreRoom, BoreRoom(x, y)); }
+          double nose = flown + Lead(q), met = Oncoming(q); void Pass(double a, double c, int k) { if (a < flown + 9 && c > flown - 9) trainRoom = Math.Min(trainRoom, Math.Abs(LineX(q, flown) + k * q.Side * Rails2 - ox) - 2.2f - wx); if (a < camS + 1 && c > camS - 1) { Pose(camS, out var o, out float ch); trainCam = Math.Min(trainCam, Math.Max(Math.Abs(V3.Dot(eye - o, Side(ch)) - LineX(q, camS) - k * q.Side * Rails2) - 2.2f, eye.Y - 10.3f)); } }
+          if (flown > q.S0 && flown < q.End) { Pass(nose - 125, nose, 1); Pass(met, met + 125, -1); if (raceV > 0 && time > raceT) { float v = (float)((nose - raceV) / (time - raceT)); paceLo = Math.Min(paceLo, v); paceHi = Math.Max(paceHi, v); } raceV = nose; raceT = time; } }
         foreach (var g in z.Bridges) if (g.Kind == 8) { if (At2(g.S)) falls++; if (Near2(g.S)) for (int i = 0; i < Chunks; i++) { ChunkAt(g, i, out float x, out float y, out _, out _); fallRoom = Math.Min(fallRoom, Math.Max(Math.Abs(x - ox) - 3.6f - wx, Math.Abs(y - pos.Y) - 5 - Math.Abs(Sin(b)) * Wing - Fat)); } }
       }
     }
